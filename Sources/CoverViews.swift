@@ -306,7 +306,7 @@ struct FolderCard: View {
         if subfolders > 0 {
             // Only subfolders inside: little folders peeking out, each in its own colour.
             HStack(spacing: -22) {
-                ForEach(0..<min(subfolders, 3), id: .self) { i in
+                ForEach(0..<min(subfolders, 3), id: \.self) { i in
                     FolderShape()
                         .fill(tabColor(i))
                         .overlay(FolderShape().stroke(Color.white.opacity(0.5), lineWidth: 1))
