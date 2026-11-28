@@ -116,6 +116,8 @@ struct CoverStyle: Codable, Hashable {
     // from the gallery, already cropped to the cover (a file in the Covers folder).
     var customHex: String? = nil
     var photo: String? = nil
+    // Added in 1.14: show the notebook's first page on the cover (imported files).
+    var firstPage: Bool? = nil
 }
 
 enum PageTemplate: String, Codable, CaseIterable, Identifiable {
@@ -191,10 +193,13 @@ struct Notebook: Identifiable, Codable, Hashable {
     var pageFormat: PageFormat? = nil
     var lineSpacing: Double? = nil
     var darkPages: Bool? = nil
+    // Added in 1.14: ticked off (e.g. a lecture you've gone through).
+    var done: Bool? = nil
 
     var isStarred: Bool { starred ?? false }
     var spacing: CGFloat { CGFloat(lineSpacing ?? 1) }
     var isDarkPages: Bool { darkPages ?? false }
+    var isDone: Bool { done ?? false }
     /// What a new page starts as: the notebook's page size, or nothing for the standard A4 page.
     var newPageExtent: PageExtent? {
         guard let f = pageFormat, f.unitSize != TemplateRenderer.pageSize else { return nil }

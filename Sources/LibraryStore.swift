@@ -30,9 +30,33 @@ final class LibraryStore: ObservableObject {
         folders = index.folders
         notebooks = index.notebooks
         purgeOldTrash()
+        usePageCoversOnce()
+    }
+
+    /// 1.14: notebooks made from imported files show their first page on the cover
+    /// (unless a colour or photo was picked for them).
+    private func usePageCoversOnce() {
+        let key = "folio.pageCovers.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        var changed = false
+        for i in notebooks.indices {
+            let nb = notebooks[i]
+            guard nb.cover.photo == nil, nb.cover.customHex == nil, nb.cover.firstPage == nil,
+                  let first = nb.pages.first, hasBackground(notebookId: nb.id, pageId: first) else { continue }
+            notebooks[i].cover.firstPage = true
+            changed = true
+        }
+        if changed { persist() }
+    }
+
+    /// While true, changes aren't written to disk (many changes in a row); saved once when set back.
+    var savingPaused = false {
+        didSet { if oldValue && !savingPaused { persist() } }
     }
 
     private func persist() {
+        guard !savingPaused else { return }
         let index = Index(folders: folders, notebooks: notebooks)
         if let data = try? JSONEncoder().encode(index) {
             try? data.write(to: indexURL, options: .atomic)
@@ -56,6 +80,18 @@ final class LibraryStore: ObservableObject {
         guard let i = notebooks.firstIndex(where: { $0.id == id }) else { return }
         notebooks[i].starred = value
         persist()
+    }
+
+    func setDone(_ id: UUID, _ value: Bool) {
+        guard let i = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        notebooks[i].done = value ? true : nil
+        persist()
+    }
+
+    /// Ticked-off notebooks in this folder and all of its subfolders.
+    func doneCount(inTree id: UUID) -> Int {
+        let ids = descendants(of: id).union([id])
+        return notebooks.filter { !$0.isTrashed && $0.isDone && ($0.folderId.map(ids.contains) ?? false) }.count
     }
 
     func moveToTrash(_ id: UUID) {
@@ -224,7 +260,7 @@ final class LibraryStore: ObservableObject {
     func importNotebook(title: String, folderId: UUID?, pages images: [UIImage]) -> Notebook? {
         guard !images.isEmpty else { return nil }
         let nb = createNotebook(title: title, folderId: folderId,
-                                cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain),
+                                cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain, firstPage: true),
                                 template: .blank, paper: .white)
         guard let i = notebooks.firstIndex(where: { $0.id == nb.id }) else { return nil }
         var ids = notebooks[i].pages
@@ -418,7 +454,7 @@ final class LibraryStore: ObservableObject {
     /// A notebook whose pages are the pages of an imported PDF, kept as the PDF itself.
     func importPDFNotebook(title: String, folderId: UUID?, url: URL) -> Notebook? {
         let nb = createNotebook(title: title, folderId: folderId,
-                                cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain),
+                                cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain, firstPage: true),
                                 template: .blank, paper: .white)
         guard let added = addPDFFile(url, notebookId: nb.id),
               let i = notebooks.firstIndex(where: { $0.id == nb.id }) else {
@@ -447,13 +483,19 @@ final class LibraryStore: ObservableObject {
         return notebookDir(nb).appendingPathComponent(file)
     }
 
+    /// The PDF file and page a notebook page shows, if it shows one.
+    func pdfSource(notebookId: UUID, pageId: UUID) -> (url: URL, index: Int)? {
+        guard let ref = pdfRef(notebookId, pageId) else { return nil }
+        return (pdfURL(notebookId, ref.file), ref.index)
+    }
+
     /// A notebook showing a PDF that's inside the app (nothing is copied).
     func importBundledPDF(title: String, folderId: UUID?, relativePath: String) -> Notebook? {
         let file = Self.bundlePrefix + relativePath
         guard let doc = PDFDocuments.open(pdfURL(UUID(), file)), doc.numberOfPages > 0 else { return nil }
         let count = min(doc.numberOfPages, 1000)
         let nb = createNotebook(title: title, folderId: folderId,
-                                cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain),
+                                cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain, firstPage: true),
                                 template: .blank, paper: .white)
         guard let i = notebooks.firstIndex(where: { $0.id == nb.id }) else { return nil }
         var ids = notebooks[i].pages

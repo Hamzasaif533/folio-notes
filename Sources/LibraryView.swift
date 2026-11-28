@@ -126,6 +126,11 @@ struct LibraryView: View {
                 if let f = store.folders.first(where: { $0.name == name }) { selection = .folder(f.id) }
             }
         }
+        if let title = DemoMode.value(after: "-FolioDone") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if let nb = store.activeNotebooks.first(where: { $0.title == title }) { store.setDone(nb.id, true) }
+            }
+        }
         if let title = DemoMode.value(after: "-FolioOpenTitle") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 if let nb = store.activeNotebooks.first(where: { $0.title == title }) { open(nb) }
@@ -310,6 +315,8 @@ struct SidebarView: View {
         var detail: [String] = []
         if subs > 0 { detail.append(subs == 1 ? "1 folder" : "\(subs) folders") }
         detail.append(notes == 1 ? "1 notebook" : "\(notes) notebooks")
+        let done = store.doneCount(inTree: f.id)
+        if done > 0 { detail.append("\(done) done") }
         return HStack(spacing: 6) {
             // Open / close this folder's submenu.
             Button { toggleOpen(f.id) } label: {
@@ -417,6 +424,7 @@ struct NotesGridView: View {
     @State private var importing: String?
     @State private var importResult: ImportResult?
     @State private var showSettings = false
+    @ObservedObject private var textIndex = PDFTextIndex.shared
 
     private var sort: SortOrder { SortOrder(rawValue: sortRaw) ?? .modified }
 
@@ -440,7 +448,10 @@ struct NotesGridView: View {
         case .trash: base = store.trashedNotebooks
         case .folder(let id): base = store.notebooks(in: id)
         }
-        let filtered = query.isEmpty ? base : base.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        // Searching finds titles and words inside imported PDFs.
+        let filtered = query.isEmpty ? base : base.filter {
+            $0.title.localizedCaseInsensitiveContains(query) || textIndex.page(in: $0, matching: query) != nil
+        }
         return store.sorted(filtered, by: sort)
     }
 
@@ -462,6 +473,12 @@ struct NotesGridView: View {
                 }
                 .padding(.top, 2)
 
+                if !query.isEmpty && textIndex.indexing {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Reading your PDFs for search…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
                 Group {
                     if selection == .folders && query.isEmpty {
                         if store.subfolders(of: nil).isEmpty { emptyState } else { foldersGrid(parent: nil) }
@@ -498,6 +515,9 @@ struct NotesGridView: View {
         .animation(.easeOut(duration: 0.22), value: selecting)
         .onChange(of: selection) { _, _ in selecting = false; picked = [] }
         .searchable(text: $query, prompt: "Search notes")
+        .onChange(of: query) { _, q in
+            if !q.isEmpty { textIndex.update(store: store) }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if selection != .folders && !items.isEmpty || selecting {
@@ -558,6 +578,9 @@ struct NotesGridView: View {
             }
             if DemoMode.showNew {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { showNewMenu = true }
+            }
+            if let q = DemoMode.value(after: "-FolioSearch") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { query = q }
             }
             // Files that come with the app (only in a build that has them).
             Task { @MainActor in
@@ -668,6 +691,11 @@ struct NotesGridView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: action)
     }
 
+    /// The page a search found inside this notebook's PDF.
+    private func searchHit(_ nb: Notebook) -> Int? {
+        query.isEmpty ? nil : textIndex.page(in: nb, matching: query)
+    }
+
     private var notebookGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: largeTiles ? 210 : 158,
                                                maximum: largeTiles ? 260 : 196), spacing: 30)],
@@ -676,9 +704,13 @@ struct NotesGridView: View {
                 Button {
                     if selecting {
                         if picked.contains(nb.id) { picked.remove(nb.id) } else { picked.insert(nb.id) }
-                    } else if !nb.isTrashed { onOpen(nb) }
+                    } else if !nb.isTrashed {
+                        if let hit = searchHit(nb) { PagesViewController.startPages[nb.id] = hit }
+                        onOpen(nb)
+                    }
                 } label: {
-                    NotebookTile(notebook: nb, zoomNS: zoomNS)
+                    NotebookTile(notebook: nb, zoomNS: zoomNS,
+                                 note: searchHit(nb).map { "Found on page \($0 + 1)" })
                         .overlay(alignment: .topLeading) {
                             if selecting { checkmark(picked.contains(nb.id)) }
                         }
@@ -739,7 +771,8 @@ struct NotesGridView: View {
                 Button { withAnimation(.snappy(duration: 0.28)) { selection = .folder(f.id) } } label: {
                     FolderCard(folder: f, notebooks: store.notebooks(in: f.id),
                                subfolders: store.subfolders(of: f.id).count,
-                               total: store.notebookCount(inTree: f.id))
+                               total: store.notebookCount(inTree: f.id),
+                               done: store.doneCount(inTree: f.id))
                 }
                 .buttonStyle(PressableStyle(scale: 0.95))
                 .contextMenu {
@@ -860,6 +893,10 @@ struct NotesGridView: View {
         } else {
             Button { store.setStarred(nb.id, !nb.isStarred) } label: {
                 Label(nb.isStarred ? "Unstar" : "Star", systemImage: nb.isStarred ? "star.slash" : "star")
+            }
+            Button { withAnimation(.snappy) { store.setDone(nb.id, !nb.isDone) } } label: {
+                Label(nb.isDone ? "Mark as Not Done" : "Mark as Done",
+                      systemImage: nb.isDone ? "checkmark.circle.badge.xmark" : "checkmark.circle")
             }
             Button {
                 renameText = nb.title

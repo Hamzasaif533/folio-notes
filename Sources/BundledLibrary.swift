@@ -21,6 +21,7 @@ enum BundledLibrary {
     static func pendingFiles() -> [String] {
         guard let root, let res = Bundle.main.resourceURL else { return [] }
         let done = Set(UserDefaults.standard.stringArray(forKey: filesKey) ?? [])
+        let doneNames = Set(done.map { ($0 as NSString).deletingPathExtension })
         let base = res.standardizedFileURL.path
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
                                                           options: [.skipsHiddenFiles]) else { return [] }
@@ -31,7 +32,8 @@ enum BundledLibrary {
             var rel = url.standardizedFileURL.path
             if rel.hasPrefix(base) { rel.removeFirst(base.count) }
             while rel.hasPrefix("/") { rel.removeFirst() }
-            if !done.contains(rel) { out.append(rel) }
+            // Already added under another type (a Word file that's now a PDF): don't add it twice.
+            if !done.contains(rel), !doneNames.contains((rel as NSString).deletingPathExtension) { out.append(rel) }
         }
         return out.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -42,7 +44,9 @@ enum BundledLibrary {
         let files = pendingFiles()
         guard !files.isEmpty else { return }
         running = true
-        defer { running = false; progress(nil) }
+        // The library is saved every 20 files instead of after every change.
+        store.savingPaused = true
+        defer { store.savingPaused = false; running = false; progress(nil) }
 
         let defaults = UserDefaults.standard
         var folderIds = (defaults.dictionary(forKey: foldersKey) as? [String: String]) ?? [:]
@@ -86,8 +90,13 @@ enum BundledLibrary {
             }
             // Remembered even if it couldn't be read, so it isn't tried on every launch.
             done.append(rel)
-            defaults.set(done, forKey: filesKey)
-            defaults.set(folderIds, forKey: foldersKey)
+            if (k + 1) % 20 == 0 || k == files.count - 1 {
+                // Save the library first, then remember what's in it.
+                store.savingPaused = false
+                store.savingPaused = true
+                defaults.set(done, forKey: filesKey)
+                defaults.set(folderIds, forKey: foldersKey)
+            }
         }
     }
 }

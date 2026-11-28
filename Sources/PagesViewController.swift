@@ -265,6 +265,9 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         refreshMode()
     }
 
+    /// Page to open a notebook on (set by search results just before opening).
+    static var startPages: [UUID: Int] = [:]
+
     /// Library setting: pages far from the screen let go of their content (default on).
     static var lazyPagesEnabled: Bool {
         UserDefaults.standard.object(forKey: "folio.lazyPages") as? Bool ?? true
@@ -392,6 +395,10 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         guard size.width > 0, !isBaking,
               abs(size.width - lastSize.width) > 0.5 || (horizontal && abs(size.height - lastSize.height) > 0.5) else { return }
         let wasFit = lastSize == .zero || abs(docZoom - fitZoom) < 0.001
+        // First layout: open on the page a search result asked for.
+        if lastSize == .zero, let start = Self.startPages.removeValue(forKey: notebook.id) {
+            currentPage = max(0, min(start, pageViews.count - 1))
+        }
         let anchor = currentPage
         lastSize = size
         fitZoom = computeFit()

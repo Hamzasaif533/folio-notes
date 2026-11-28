@@ -4,6 +4,8 @@ import SwiftUI
 struct NotebookCoverView: View {
     let cover: CoverStyle
     var title: String? = nil
+    /// Needed to show the first page on the cover (when the cover asks for it).
+    var notebook: Notebook? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -23,6 +25,13 @@ struct NotebookCoverView: View {
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                     CoverPatternView(pattern: cover.pattern)
                         .opacity(0.16)
+                }
+                // The first page, lying on the cover (slides and portrait pages both fit).
+                if cover.firstPage == true, let notebook {
+                    FirstPageImage(notebook: notebook)
+                        .shadow(color: .black.opacity(0.25), radius: max(1, w * 0.012), y: w * 0.006)
+                        .frame(width: w * 0.78, height: h * 0.86)
+                        .position(x: w * 0.555, y: h * 0.5)
                 }
                 // Coloured spine with a soft fold shadow (a photo gets a soft dark one).
                 Rectangle()
@@ -162,29 +171,48 @@ struct FolderCard: View {
     var subfolders: Int = 0
     /// Notebooks in this folder and its subfolders (defaults to the direct ones).
     var total: Int? = nil
+    /// Ticked-off notebooks in it (shown as "3/12").
+    var done: Int = 0
     @Environment(\.colorScheme) private var scheme
 
     private var base: Color { Color(hex: Theme.folderColors[abs(folder.colorIndex) % Theme.folderColors.count]) }
 
+    /// The back of the folder with the notebooks sticking out.
+    private var scene: some View {
+        ZStack(alignment: .bottom) {
+            // Back of the folder, with the tab.
+            FolderShape()
+                .fill(LinearGradient(colors: [base.opacity(scheme == .dark ? 0.50 : 0.40),
+                                              base.opacity(scheme == .dark ? 0.30 : 0.22)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(FolderShape().stroke(Color.white.opacity(scheme == .dark ? 0.14 : 0.55), lineWidth: 1))
+
+            contents
+                .frame(height: 150, alignment: .top)
+                .padding(.top, 20)
+        }
+        .frame(height: 170)
+    }
+
     var body: some View {
         VStack(spacing: 12) {
+            let front = RoundedRectangle(cornerRadius: 22, style: .circular)
             ZStack(alignment: .bottom) {
-                // Back of the folder, with the tab.
-                FolderShape()
-                    .fill(LinearGradient(colors: [base.opacity(scheme == .dark ? 0.50 : 0.40),
-                                                  base.opacity(scheme == .dark ? 0.30 : 0.22)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .overlay(FolderShape().stroke(Color.white.opacity(scheme == .dark ? 0.14 : 0.55), lineWidth: 1))
+                scene
 
-                contents
-                    .frame(height: 150, alignment: .top)
-                    .padding(.top, 20)
-
-                // Frosted glass front.
-                let front = RoundedRectangle(cornerRadius: 22, style: .circular)
-                // Frosted glass: blurs the notebooks behind it, tinted with the folder colour.
+                // Frosted glass front. Not a live blur: the folder is drawn once as a single
+                // picture (see drawingGroup below), so a folder full of folders scrolls smoothly.
                 front
-                    .fill(.thinMaterial)
+                    .fill(scheme == .dark ? Color(white: 0.13) : Color(white: 0.97))
+                    .frame(height: 112)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.07), radius: 12, x: 0, y: 6)
+                // What's behind the glass, blurred.
+                scene
+                    .blur(radius: 12)
+                    .opacity(scheme == .dark ? 0.75 : 0.6)
+                    .mask(alignment: .bottom) { front.frame(height: 112) }
+                front
+                    .fill(Color.white.opacity(scheme == .dark ? 0.04 : 0.35))
                     .overlay(front.fill(base.opacity(scheme == .dark ? 0.22 : 0.16)))
                     .overlay(front.fill(LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.08 : 0.28),
                                                                 Color.white.opacity(0.0)],
@@ -223,20 +251,29 @@ struct FolderCard: View {
                                 .padding(12)
                         }
                     }
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.07), radius: 12, x: 0, y: 6)
             }
             .frame(height: 170)
+            // Drawn once into one picture (with room for the shadow), instead of
+            // re-blurring and re-shadowing every frame while scrolling or animating.
+            .padding(20)
+            .drawingGroup()
+            .padding(-20)
 
             HStack(spacing: 7) {
                 Text(folder.name)
                     .font(.system(size: 17, weight: .medium))
                     .lineLimit(1)
-                Text("\(total ?? notebooks.count)")
-                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                let count = total ?? notebooks.count
+                let green = Color(hex: "#2FA866")
+                HStack(spacing: 3) {
+                    if done > 0 { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
+                    Text(done > 0 ? "\(done)/\(count)" : "\(count)")
+                }
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .foregroundStyle(done > 0 ? green : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(done > 0 ? green.opacity(0.14) : Color.primary.opacity(0.08)))
             }
             .frame(maxWidth: .infinity)
         }
@@ -271,7 +308,7 @@ struct FolderCard: View {
         } else {
             HStack(spacing: -30) {
                 ForEach(Array(notebooks.prefix(3).enumerated()), id: \.element.id) { i, nb in
-                    NotebookCoverView(cover: nb.cover)
+                    NotebookCoverView(cover: nb.cover, notebook: nb)
                         .frame(width: 66, height: 88)
                         .rotationEffect(.degrees(notebooks.count == 1 ? -3 : Double(i - 1) * 8))
                         .offset(y: i == 1 ? -6 : 0)
@@ -286,13 +323,19 @@ struct FolderCard: View {
 struct NotebookTile: View {
     let notebook: Notebook
     var zoomNS: Namespace.ID? = nil
+    /// Shown instead of the date (e.g. where a search found the word).
+    var note: String? = nil
 
     var body: some View {
         VStack(spacing: 4) {
-            NotebookCoverView(cover: notebook.cover)
+            NotebookCoverView(cover: notebook.cover, notebook: notebook)
                 .aspectRatio(0.74, contentMode: .fit)
-                .zoomSource(id: notebook.id, in: zoomNS)
                 .shadow(color: .black.opacity(0.22), radius: 7, x: 0, y: 4)
+                // One picture per cover, shadow included: cheap to scroll.
+                .padding(14)
+                .drawingGroup()
+                .padding(-14)
+                .zoomSource(id: notebook.id, in: zoomNS)
                 .overlay(alignment: .bottomTrailing) {
                     if notebook.isCanvas {
                         Image(systemName: "infinity")
@@ -315,15 +358,33 @@ struct NotebookTile: View {
                             .padding(8)
                     }
                 }
+                .overlay(alignment: .bottomLeading) {
+                    if notebook.isDone {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(.white, Color(hex: "#2FA866"))
+                            .symbolRenderingMode(.palette)
+                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                            .padding(8)
+                            .padding(.leading, 6)
+                            .accessibilityLabel("Done")
+                    }
+                }
             Text(notebook.title)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .padding(.top, 10)
-            Text(Self.dateText(notebook.modifiedAt))
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+            if let note {
+                Text(note)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.action)
+            } else {
+                Text(Self.dateText(notebook.modifiedAt))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())

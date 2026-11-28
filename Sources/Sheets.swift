@@ -51,7 +51,7 @@ struct NotebookSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     HStack(alignment: .center, spacing: 26) {
-                        NotebookCoverView(cover: cover, title: title.isEmpty ? "Untitled" : title)
+                        NotebookCoverView(cover: cover, title: title.isEmpty ? "Untitled" : title, notebook: editing)
                             .frame(width: 150, height: 197)
                             .shadow(color: .black.opacity(0.2), radius: 8, x: 2, y: 5)
                         VStack(alignment: .leading, spacing: 10) {
@@ -69,6 +69,7 @@ struct NotebookSheet: View {
                                 cover.paletteIndex = i
                                 cover.customHex = nil
                                 cover.photo = nil
+                                cover.firstPage = nil
                             } label: {
                                 NotebookCoverView(cover: CoverStyle(paletteIndex: i, pattern: cover.pattern))
                                     .aspectRatio(0.76, contentMode: .fit)
@@ -86,6 +87,7 @@ struct NotebookSheet: View {
                             set: { c in
                                 cover.customHex = UIColor(c).hexString
                                 cover.photo = nil
+                                cover.firstPage = nil
                             }), supportsOpacity: false) {
                             Label("Custom Colour", systemImage: "paintpalette")
                                 .font(.subheadline.weight(.medium))
@@ -104,6 +106,20 @@ struct NotebookSheet: View {
                                                                               : Color.secondary.opacity(0.12)))
                         }
                         .buttonStyle(.plain)
+                        if let nb = editing, let first = nb.pages.first, store.hasBackground(notebookId: nb.id, pageId: first) {
+                            Button {
+                                cover.firstPage = true
+                                cover.photo = nil
+                            } label: {
+                                Label("First Page", systemImage: "doc.richtext")
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 40)
+                                    .background(Capsule().fill(cover.firstPage == true && cover.photo == nil
+                                                               ? Theme.accent.opacity(0.18) : Color.secondary.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                        }
                         if cover.photo != nil {
                             Button(role: .destructive) { cover.photo = nil } label: {
                                 Label("Remove Photo", systemImage: "xmark.circle")
@@ -215,15 +231,21 @@ struct NotebookSheet: View {
             }
             .fullScreenCover(item: $photoToEdit) { p in
                 CoverPhotoEditor(image: p.image, onDone: { img in
-                    if let name = CoverPhotos.save(img) { cover.photo = name }
+                    if let name = CoverPhotos.save(img) { cover.photo = name; cover.firstPage = nil }
                     photoToEdit = nil
                 }, onCancel: { photoToEdit = nil })
             }
         }
     }
 
+    /// The notebook being edited (nil while creating one).
+    private var editing: Notebook? {
+        if case .edit(let nb) = mode { return store.notebook(nb.id) ?? nb }
+        return nil
+    }
+
     private func isPalette(_ i: Int) -> Bool {
-        cover.paletteIndex == i && cover.customHex == nil && cover.photo == nil
+        cover.paletteIndex == i && cover.customHex == nil && cover.photo == nil && cover.firstPage != true
     }
 
     private func loadIfNeeded() {
