@@ -240,6 +240,17 @@ struct FolderCard: View {
                                 .padding(.bottom, 18)
                         }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        // Everything inside is done.
+                        if done > 0, done == (total ?? notebooks.count) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundStyle(.white, Color(hex: "#2FA866"))
+                                .symbolRenderingMode(.palette)
+                                .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                                .padding(10)
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if subfolders > 0 {
                             Label("\(subfolders)", systemImage: "folder.fill")

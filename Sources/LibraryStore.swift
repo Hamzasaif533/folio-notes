@@ -88,6 +88,15 @@ final class LibraryStore: ObservableObject {
         persist()
     }
 
+    /// Ticks (or clears) every notebook in a folder and all of its subfolders.
+    func setDone(folderTree id: UUID, _ value: Bool) {
+        let ids = descendants(of: id).union([id])
+        for i in notebooks.indices where !notebooks[i].isTrashed && (notebooks[i].folderId.map(ids.contains) ?? false) {
+            notebooks[i].done = value ? true : nil
+        }
+        persist()
+    }
+
     /// Ticked-off notebooks in this folder and all of its subfolders.
     func doneCount(inTree id: UUID) -> Int {
         let ids = descendants(of: id).union([id])

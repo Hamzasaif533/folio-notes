@@ -126,6 +126,11 @@ struct LibraryView: View {
                 if let f = store.folders.first(where: { $0.name == name }) { selection = .folder(f.id) }
             }
         }
+        if let name = DemoMode.value(after: "-FolioDoneFolder") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if let f = store.folders.first(where: { $0.name == name }) { store.setDone(folderTree: f.id, true) }
+            }
+        }
         if let title = DemoMode.value(after: "-FolioDone") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 if let nb = store.activeNotebooks.first(where: { $0.title == title }) { store.setDone(nb.id, true) }
@@ -316,7 +321,7 @@ struct SidebarView: View {
         if subs > 0 { detail.append(subs == 1 ? "1 folder" : "\(subs) folders") }
         detail.append(notes == 1 ? "1 notebook" : "\(notes) notebooks")
         let done = store.doneCount(inTree: f.id)
-        if done > 0 { detail.append("\(done) done") }
+        if done > 0 { detail.append(done == notes ? "all done ✓" : "\(done) done") }
         return HStack(spacing: 6) {
             // Open / close this folder's submenu.
             Button { toggleOpen(f.id) } label: {
@@ -382,6 +387,15 @@ struct FolderMenu: View {
     var body: some View {
         Button { onEdit(folder) } label: { Label("Edit Folder", systemImage: "pencil") }
         Button { onNewSubfolder(folder.id) } label: { Label("New Folder Inside", systemImage: "folder.badge.plus") }
+        let total = store.notebookCount(inTree: folder.id)
+        if total > 0 {
+            let allDone = store.doneCount(inTree: folder.id) == total
+            // Ticks (or clears) every notebook in this folder and its subfolders.
+            Button { withAnimation(.snappy) { store.setDone(folderTree: folder.id, !allDone) } } label: {
+                Label(allDone ? "Mark Folder as Not Done" : "Mark Folder as Done",
+                      systemImage: allDone ? "checkmark.circle.badge.xmark" : "checkmark.circle")
+            }
+        }
         Menu {
             let blocked = store.descendants(of: folder.id).union([folder.id])
             Button("Top Level") { store.moveFolder(folder.id, to: nil) }
