@@ -127,7 +127,7 @@ struct LibraryView: View {
             }
         }
         if let name = DemoMode.value(after: "-FolioDoneFolder") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
                 if let f = store.folders.first(where: { $0.name == name }) { store.setDone(folderTree: f.id, true) }
             }
         }

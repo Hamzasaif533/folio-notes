@@ -50,7 +50,7 @@ textutil -convert docx /tmp/lab.html -output "$COURSE/Week 2/Lab Sheet 2.docx"
 python3 scripts/make-test-pdf.py "$COURSE/Week 1/Lecture 2 Autoflight.pdf" \
   "Lecture 2: Autoflight" "Autopilot engagement and modes" "Summary and questions"
 ls -R "$CONTAINER/BundledFiles"
-SHOT_WAIT=12 shot "15-bundled-course" -FolioShowFolder "Test Course" -FolioDone "Lecture 1 Slides" -FolioDoneFolder "Week 2"
+SHOT_WAIT=14 shot "15-bundled-course" -FolioShowFolder "Test Course" -FolioDone "Lecture 1 Slides" -FolioDoneFolder "Week 2"
 SHOT_WAIT=12 shot "16-bundled-week1" -FolioShowFolder "Week 1"
 SHOT_WAIT=12 shot "16b-bundled-week2" -FolioShowFolder "Week 2"
 SHOT_WAIT=12 shot "17-bundled-pdf" -FolioOpenTitle "Lecture 2 Autoflight"
