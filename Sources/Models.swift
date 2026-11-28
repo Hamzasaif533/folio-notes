@@ -200,6 +200,12 @@ struct Notebook: Identifiable, Codable, Hashable {
     var spacing: CGFloat { CGFloat(lineSpacing ?? 1) }
     var isDarkPages: Bool { darkPages ?? false }
     var isDone: Bool { done ?? false }
+    /// Width / height of the cover: the first page's shape when the cover shows it.
+    var coverAspect: CGFloat {
+        guard cover.firstPage == true, let first = pages.first else { return 0.74 }
+        let b = extent(first).base
+        return b.height > 0 ? min(max(b.width / b.height, 0.5), 2.2) : 0.74
+    }
     /// What a new page starts as: the notebook's page size, or nothing for the standard A4 page.
     var newPageExtent: PageExtent? {
         guard let f = pageFormat, f.unitSize != TemplateRenderer.pageSize else { return nil }

@@ -14,6 +14,9 @@ struct AddSpaceView: View {
     @State private var start = PageExtent()
     @State private var dragging = false
     @State private var allPages = false
+    /// Space is added in steps of this many page units on each side (A4 is 800 x 1131).
+    private let step: CGFloat = 100
+    private let ticks = UISelectionFeedbackGenerator()
 
     private enum Handle: CaseIterable {
         case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
@@ -58,6 +61,9 @@ struct AddSpaceView: View {
                                    height: ph + (add.top + add.bottom) * s)
                 ZStack(alignment: .topLeading) {
                     GridBackdrop()
+                    // Where each step lands on every side.
+                    StepGuides(page: page, spacing: step * s)
+                        .stroke(Color.white.opacity(0.16), style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
                     directionArrows(page: page, in: area)
 
                     // The new paper, then the page as it is now on top of it.
@@ -128,11 +134,16 @@ struct AddSpaceView: View {
                         // How far each side can grow before it leaves the box.
                         let maxL = (page.minX - 10) / s, maxR = (area.width - page.maxX - 10) / s
                         let maxT = (page.minY - 10) / s, maxB = (area.height - page.maxY - 10) / s
+                        // Whole steps only.
+                        func snap(_ v: CGFloat, _ limit: CGFloat) -> CGFloat {
+                            min(max((v / step).rounded(), 0), (limit / step).rounded(.down)) * step
+                        }
                         var n = start
-                        if m.left > 0 { n.left = min(max(start.left - dx, 0), maxL) }
-                        if m.right > 0 { n.right = min(max(start.right + dx, 0), maxR) }
-                        if m.top > 0 { n.top = min(max(start.top - dy, 0), maxT) }
-                        if m.bottom > 0 { n.bottom = min(max(start.bottom + dy, 0), maxB) }
+                        if m.left > 0 { n.left = snap(start.left - dx, maxL) }
+                        if m.right > 0 { n.right = snap(start.right + dx, maxR) }
+                        if m.top > 0 { n.top = snap(start.top - dy, maxT) }
+                        if m.bottom > 0 { n.bottom = snap(start.bottom + dy, maxB) }
+                        if n != add { ticks.selectionChanged() }
                         add = n
                     }
                     .onEnded { _ in dragging = false }
@@ -191,6 +202,25 @@ struct AddSpaceView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Dashed lines one step apart outside the page, on every side.
+private struct StepGuides: Shape {
+    let page: CGRect
+    let spacing: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        guard spacing > 4 else { return p }
+        var x = page.minX - spacing
+        while x > r.minX { p.move(to: CGPoint(x: x, y: r.minY)); p.addLine(to: CGPoint(x: x, y: r.maxY)); x -= spacing }
+        x = page.maxX + spacing
+        while x < r.maxX { p.move(to: CGPoint(x: x, y: r.minY)); p.addLine(to: CGPoint(x: x, y: r.maxY)); x += spacing }
+        var y = page.minY - spacing
+        while y > r.minY { p.move(to: CGPoint(x: r.minX, y: y)); p.addLine(to: CGPoint(x: r.maxX, y: y)); y -= spacing }
+        y = page.maxY + spacing
+        while y < r.maxY { p.move(to: CGPoint(x: r.minX, y: y)); p.addLine(to: CGPoint(x: r.maxX, y: y)); y += spacing }
+        return p
     }
 }
 

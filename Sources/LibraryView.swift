@@ -513,7 +513,6 @@ struct NotesGridView: View {
                     }
                 }
                 .id(selection)
-                .transition(.opacity.combined(with: .offset(y: 10)))
             }
             .padding(.horizontal, 32)
             .padding(.bottom, 40)
@@ -522,6 +521,17 @@ struct NotesGridView: View {
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: largeTiles)
         }
         .background(Theme.backdrop.ignoresSafeArea())
+        // Inside a folder, swiping from left to right goes back up one folder.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { v in
+                    guard !selecting, let id = currentFolderId,
+                          v.translation.width > 90, abs(v.translation.height) < v.translation.width * 0.5 else { return }
+                    withAnimation(.snappy(duration: 0.28)) {
+                        selection = store.folder(id)?.parentId.map { SidebarItem.folder($0) } ?? .folders
+                    }
+                }
+        )
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             if selecting { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
@@ -731,7 +741,12 @@ struct NotesGridView: View {
                         .opacity(selecting && !picked.contains(nb.id) ? 0.75 : 1)
                 }
                 .buttonStyle(PressableStyle(scale: 0.95))
-                .contextMenu { menu(for: nb) }
+                // The long-press preview is the cover alone, so the title isn't shown twice.
+                .contextMenu { menu(for: nb) } preview: {
+                    let a = nb.coverAspect
+                    NotebookCoverView(cover: nb.cover, notebook: nb)
+                        .frame(width: a > 1 ? 420 : 280, height: a > 1 ? 420 / a : 280 / a)
+                }
                 // Drag it onto a folder (while selecting, all the picked notebooks go together).
                 .draggable(LibraryDrag.payload(notebooks: selecting && picked.contains(nb.id)
                                                ? items.map(\.id).filter { picked.contains($0) } : [nb.id])) {
@@ -747,8 +762,7 @@ struct NotesGridView: View {
                             }
                         }
                 }
-                .staggeredAppear(i)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .transition(.opacity)
             }
         }
     }
@@ -786,7 +800,8 @@ struct NotesGridView: View {
                     FolderCard(folder: f, notebooks: store.notebooks(in: f.id),
                                subfolders: store.subfolders(of: f.id).count,
                                total: store.notebookCount(inTree: f.id),
-                               done: store.doneCount(inTree: f.id))
+                               done: store.doneCount(inTree: f.id),
+                               subfolderColors: store.subfolders(of: f.id).map { $0.colorIndex })
                 }
                 .buttonStyle(PressableStyle(scale: 0.95))
                 .contextMenu {
@@ -797,7 +812,6 @@ struct NotesGridView: View {
                     FolderCard(folder: f, notebooks: store.notebooks(in: f.id)).frame(width: 150)
                 }
                 .libraryDropTarget(.folder(f.id), store: store, cornerRadius: 22)
-                .staggeredAppear(i)
             }
         }
     }
@@ -832,6 +846,21 @@ struct NotesGridView: View {
                 }
                 .disabled(none)
             } else {
+                // Done and Star: if every picked one already has it, take it off; otherwise add it to all.
+                let allDone = !none && ids.allSatisfy { store.notebook($0)?.isDone ?? false }
+                let allStarred = !none && ids.allSatisfy { store.notebook($0)?.isStarred ?? false }
+                Button {
+                    withAnimation(.snappy) { bulk { ids.forEach { store.setDone($0, !allDone) } } }
+                } label: {
+                    Label(allDone ? "Not Done" : "Done", systemImage: allDone ? "checkmark.circle.badge.xmark" : "checkmark.circle")
+                }
+                .disabled(none)
+                Button {
+                    withAnimation(.snappy) { bulk { ids.forEach { store.setStarred($0, !allStarred) } } }
+                } label: {
+                    Label(allStarred ? "Unstar" : "Star", systemImage: allStarred ? "star.slash" : "star")
+                }
+                .disabled(none)
                 Menu {
                     Button("Unfiled") { ids.forEach { store.moveNotebook($0, to: nil) }; finishSelecting() }
                     ForEach(store.folderTree(), id: \.folder.id) { item in
@@ -867,6 +896,13 @@ struct NotesGridView: View {
         } message: {
             Text("This can't be undone.")
         }
+    }
+
+    /// Many changes, saved once.
+    private func bulk(_ work: () -> Void) {
+        store.savingPaused = true
+        work()
+        store.savingPaused = false
     }
 
     private func finishSelecting() {

@@ -756,6 +756,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         guard let added = store.addPDFFile(url, notebookId: nbId) else { return 0 }
         insertPages(count: added.pages, at: nil, formatted: false) { [store] i, pid in
             store.savePDFRef(PDFPageRef(file: added.file, index: i), notebookId: nbId, pageId: pid)
+            // The page keeps the PDF page's own size.
+            store.usePDFSizes(notebookId: nbId, pageIds: [pid])
         }
         return added.pages
     }
@@ -914,9 +916,14 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     /// Add Space to Page: grows the current page (or every page) by `add`.
     func addSpace(_ add: PageExtent, allPages: Bool) {
         guard add != .zero else { return }
+        let ids = allPages ? pageViews.map { $0.pageId } : (currentPageId.map { [$0] } ?? [])
+        applySpace(add, ids: ids, undoable: true)
+    }
+
+    /// Grows (or, with negative values, shrinks back) the pages. Undo takes the space away again.
+    private func applySpace(_ add: PageExtent, ids: [UUID], undoable: Bool) {
         closeZoomBox()
         saveAll()
-        let ids = allPages ? pageViews.map { $0.pageId } : (currentPageId.map { [$0] } ?? [])
         store.addSpace(notebookId: notebook.id, pageIds: ids, add: add)
         if let fresh = store.notebook(notebook.id) { notebook = fresh }
         let page = currentPage
@@ -927,8 +934,17 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             thumbs[pv.pageId] = nil
             pageViews[i] = makePage(pv.pageId)
         }
+        // Earlier undo steps belong to the pages as they were; this change can be undone.
         undo.removeAllActions()
-        onUndoChanged?(false, false)
+        if undoable {
+            let back = PageExtent(top: -add.top, left: -add.left, bottom: -add.bottom, right: -add.right)
+            undo.registerUndo(withTarget: self) { pages in
+                // Run after the undo finishes, so the undo history can be cleared safely.
+                DispatchQueue.main.async { pages.applySpace(back, ids: ids, undoable: false) }
+            }
+            undo.setActionName("Add Space")
+        }
+        onUndoChanged?(undo.canUndo, false)
         layoutPages()
         scrollTo(page: page, animated: false)
         reportPage(force: true)

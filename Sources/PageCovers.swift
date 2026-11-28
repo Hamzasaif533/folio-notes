@@ -11,7 +11,7 @@ enum PageCovers {
         return c
     }()
     private static let queue = DispatchQueue(label: "folio.pagecovers", qos: .userInitiated)
-    private static let maxSide: CGFloat = 480
+    private static let maxSide: CGFloat = 640
 
     private static var folioRoot: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -40,7 +40,7 @@ enum PageCovers {
         let nbId = nb.id
         return await withCheckedContinuation { cont in
             queue.async {
-                let file = diskDir.appendingPathComponent(key + ".jpg")
+                let file = diskDir.appendingPathComponent(key + "-640.jpg")
                 var img = UIImage(contentsOfFile: file.path)
                 if img == nil, let made = render(notebookId: nbId, pageId: page) {
                     img = made
@@ -92,10 +92,13 @@ enum PageCovers {
 /// The first page, shown on a cover.
 struct FirstPageImage: View {
     let notebook: Notebook
+    /// Fill the frame (cut off what doesn't fit) instead of fitting inside it.
+    var fill = false
     @State private var image: UIImage?
 
-    init(notebook: Notebook) {
+    init(notebook: Notebook, fill: Bool = false) {
         self.notebook = notebook
+        self.fill = fill
         _image = State(initialValue: PageCovers.cached(notebook))
     }
 
@@ -105,7 +108,7 @@ struct FirstPageImage: View {
                 Image(uiImage: image)
                     .resizable()
                     .interpolation(.medium)
-                    .scaledToFit()
+                    .aspectRatio(contentMode: fill ? .fill : .fit)
             } else {
                 Color.clear
             }

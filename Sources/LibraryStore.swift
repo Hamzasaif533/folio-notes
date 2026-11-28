@@ -31,6 +31,7 @@ final class LibraryStore: ObservableObject {
         notebooks = index.notebooks
         purgeOldTrash()
         usePageCoversOnce()
+        usePDFSizesOnce()
     }
 
     /// 1.14: notebooks made from imported files show their first page on the cover
@@ -479,7 +480,57 @@ final class LibraryStore: ObservableObject {
         for (k, pid) in ids.enumerated() {
             savePDFRef(PDFPageRef(file: added.file, index: k), notebookId: nb.id, pageId: pid)
         }
-        return notebooks[i]
+        usePDFSizes(notebookId: nb.id, pageIds: ids)
+        return notebook(nb.id)
+    }
+
+    /// The size a PDF page is shown at, in page units (A4 is 800 units wide).
+    private func pdfBase(notebookId: UUID, pageId: UUID) -> CGSize? {
+        guard let ref = pdfRef(notebookId, pageId), let doc = PDFDocuments.open(pdfURL(notebookId, ref.file)),
+              ref.index < doc.numberOfPages else { return nil }
+        let s = PDFBackground(ref: ref, document: doc).size
+        guard s.width > 1, s.height > 1 else { return nil }
+        let k = TemplateRenderer.pageSize.width / 595.28
+        return CGSize(width: (s.width * k).rounded(), height: (s.height * k).rounded())
+    }
+
+    /// Pages showing a PDF page take that page's own size and shape (slides stay wide).
+    func usePDFSizes(notebookId: UUID, pageIds: [UUID]) {
+        guard let i = notebooks.firstIndex(where: { $0.id == notebookId }) else { return }
+        var map = notebooks[i].pageExtents ?? [:]
+        var changed = false
+        for pid in pageIds {
+            guard let b = pdfBase(notebookId: notebookId, pageId: pid) else { continue }
+            var e = map[pid.uuidString] ?? PageExtent()
+            e.baseWidth = b.width
+            e.baseHeight = b.height
+            map[pid.uuidString] = e
+            changed = true
+        }
+        guard changed else { return }
+        notebooks[i].pageExtents = map
+        persist()
+    }
+
+    /// 1.15: PDF pages already in the library take their own size too, unless something is
+    /// written on them (the writing would no longer line up with the page).
+    private func usePDFSizesOnce() {
+        let key = "folio.pdfSizes.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let fm = FileManager.default
+        savingPaused = true
+        for nb in notebooks where !nb.isCanvas {
+            let ids = nb.pages.filter { pid in
+                nb.pageExtents?[pid.uuidString]?.baseWidth == nil
+                    && fm.fileExists(atPath: pdfRefURL(nb.id, pid).path)
+                    && !fm.fileExists(atPath: inkURL(nb.id, pid).path)
+                    && !fm.fileExists(atPath: legacyDrawingURL(nb.id, pid).path)
+                    && !fm.fileExists(atPath: elementsURL(nb.id, pid).path)
+            }
+            if !ids.isEmpty { usePDFSizes(notebookId: nb.id, pageIds: ids) }
+        }
+        savingPaused = false
     }
 
     /// PDFs that came with the app are read from inside the app ("bundle:" + path), not copied.
@@ -514,7 +565,8 @@ final class LibraryStore: ObservableObject {
         for (k, pid) in ids.enumerated() {
             savePDFRef(PDFPageRef(file: file, index: k), notebookId: nb.id, pageId: pid)
         }
-        return notebooks[i]
+        usePDFSizes(notebookId: nb.id, pageIds: ids)
+        return notebook(nb.id)
     }
 
     /// Deletes a PDF once no page of the notebook shows it any more.

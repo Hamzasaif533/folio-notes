@@ -2,7 +2,14 @@
 #   python3 make-test-pdf.py out.pdf "Page one text" "Page two text" ...
 import sys
 
-out_path, pages = sys.argv[1], sys.argv[2:]
+args = sys.argv[1:]
+# --wide makes 16:9 slide pages (960 x 540) instead of Letter pages.
+wide = args[0] == "--wide"
+if wide:
+    args = args[1:]
+out_path, pages = args[0], args[1:]
+box = "0 0 960 540" if wide else "0 0 612 792"
+top = 440 if wide else 680
 n = len(pages)
 objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -10,9 +17,9 @@ objs = [
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 ]
 for i, text in enumerate(pages):
-    stream = "BT /F1 40 Tf 60 680 Td (%s) Tj ET" % text
-    objs.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-                "/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (5 + 2 * i))
+    stream = "BT /F1 40 Tf 60 %d Td (%s) Tj ET" % (top, text)
+    objs.append("<< /Type /Page /Parent 2 0 R /MediaBox [%s] "
+                "/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % (box, 5 + 2 * i))
     objs.append("<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream))
 
 data = b"%PDF-1.4\n"

@@ -13,6 +13,8 @@ struct NotebookCoverView: View {
             let h = geo.size.height
             let pal = cover.colors
             let photo = cover.photo.flatMap(CoverPhotos.image)
+            // Wide covers (slides) keep the same spine and corners as tall ones.
+            let side = min(w, h)
             ZStack(alignment: .topLeading) {
                 if let photo {
                     Image(uiImage: photo)
@@ -26,21 +28,20 @@ struct NotebookCoverView: View {
                     CoverPatternView(pattern: cover.pattern)
                         .opacity(0.16)
                 }
-                // The first page, lying on the cover (slides and portrait pages both fit).
+                // The first page is the whole cover (the cover has the page's shape).
                 if cover.firstPage == true, let notebook {
-                    FirstPageImage(notebook: notebook)
-                        .shadow(color: .black.opacity(0.25), radius: max(1, w * 0.012), y: w * 0.006)
-                        .frame(width: w * 0.78, height: h * 0.86)
-                        .position(x: w * 0.555, y: h * 0.5)
+                    FirstPageImage(notebook: notebook, fill: true)
+                        .frame(width: w, height: h)
+                        .clipped()
                 }
                 // Coloured spine with a soft fold shadow (a photo gets a soft dark one).
                 Rectangle()
                     .fill(photo == nil ? Color(hex: pal.2) : Color.black.opacity(0.28))
-                    .frame(width: w * 0.1, height: h)
+                    .frame(width: side * 0.1, height: h)
                 LinearGradient(colors: [.black.opacity(0.18), .clear],
                                startPoint: .leading, endPoint: .trailing)
-                    .frame(width: w * 0.05, height: h)
-                    .offset(x: w * 0.1)
+                    .frame(width: side * 0.05, height: h)
+                    .offset(x: side * 0.1)
                 if let title, !title.isEmpty {
                     Text(title)
                         .font(.system(size: max(8, w * 0.085), weight: .semibold, design: .serif))
@@ -55,9 +56,9 @@ struct NotebookCoverView: View {
                         .position(x: w * 0.545, y: h * 0.3)
                 }
             }
-            .clipShape(CoverShape(width: w))
+            .clipShape(CoverShape(width: side))
             // Hairline edge so dark covers stay visible on a black background.
-            .overlay(CoverShape(width: w).stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
+            .overlay(CoverShape(width: side).stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
         }
     }
 }
@@ -173,6 +174,8 @@ struct FolderCard: View {
     var total: Int? = nil
     /// Ticked-off notebooks in it (shown as "3/12").
     var done: Int = 0
+    /// Colours of the folders inside, so they show through from outside.
+    var subfolderColors: [Int] = []
     @Environment(\.colorScheme) private var scheme
 
     private var base: Color { Color(hex: Theme.folderColors[abs(folder.colorIndex) % Theme.folderColors.count]) }
@@ -291,15 +294,22 @@ struct FolderCard: View {
         .contentShape(Rectangle())
     }
 
+    /// The colour of the i-th folder inside (the folder's own colour when unknown).
+    private func tabColor(_ i: Int) -> Color {
+        guard subfolderColors.indices.contains(i) else { return base.opacity(0.55 - Double(i) * 0.12) }
+        return Color(hex: Theme.folderColors[abs(subfolderColors[i]) % Theme.folderColors.count])
+    }
+
     /// The first few notebooks, fanned out; their lower half sits behind the glass.
     @ViewBuilder
     private var contents: some View {
-        if notebooks.isEmpty && subfolders > 0 {
-            // Only subfolders inside: show little folder tabs peeking out.
+        if subfolders > 0 {
+            // Only subfolders inside: little folders peeking out, each in its own colour.
             HStack(spacing: -22) {
-                ForEach(0..<min(subfolders, 3), id: \.self) { i in
+                ForEach(0..<min(subfolders, 3), id: .self) { i in
                     FolderShape()
-                        .fill(base.opacity(0.55 - Double(i) * 0.12))
+                        .fill(tabColor(i))
+                        .overlay(FolderShape().stroke(Color.white.opacity(0.5), lineWidth: 1))
                         .frame(width: 80, height: 64)
                         .rotationEffect(.degrees(Double(i - 1) * 6))
                         .offset(y: i == 1 ? -6 : 0)
@@ -319,8 +329,9 @@ struct FolderCard: View {
         } else {
             HStack(spacing: -30) {
                 ForEach(Array(notebooks.prefix(3).enumerated()), id: \.element.id) { i, nb in
+                    let a = nb.coverAspect
                     NotebookCoverView(cover: nb.cover, notebook: nb)
-                        .frame(width: 66, height: 88)
+                        .frame(width: a > 1 ? 104 : 66, height: a > 1 ? 104 / a : 88)
                         .rotationEffect(.degrees(notebooks.count == 1 ? -3 : Double(i - 1) * 8))
                         .offset(y: i == 1 ? -6 : 0)
                         .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 2)
@@ -340,7 +351,7 @@ struct NotebookTile: View {
     var body: some View {
         VStack(spacing: 4) {
             NotebookCoverView(cover: notebook.cover, notebook: notebook)
-                .aspectRatio(0.74, contentMode: .fit)
+                .aspectRatio(notebook.coverAspect, contentMode: .fit)
                 .shadow(color: .black.opacity(0.22), radius: 7, x: 0, y: 4)
                 // One picture per cover, shadow included: cheap to scroll.
                 .padding(14)
