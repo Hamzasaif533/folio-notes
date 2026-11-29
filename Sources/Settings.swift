@@ -244,8 +244,9 @@ struct LibrarySettingsView: View {
     @AppStorage(AutoBackup.frequencyKey) private var backupFrequency: AutoBackup.Frequency = .off
     @AppStorage(AutoBackup.lastKey) private var lastBackup: Double = 0
 
+    private enum FolderPick { case backupFolder, restore }
+    @State private var folderPick: FolderPick = .backupFolder
     @State private var pickingFolder = false
-    @State private var pickingRestore = false
     @State private var restoreURL: URL?
     @State private var backupMessage: String?
     @State private var working = false
@@ -279,14 +280,15 @@ struct LibrarySettingsView: View {
                     try? await Task.sleep(for: .seconds(20))
                 }
             }
+            // One picker for both (two file pickers on one screen don't both work).
             .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result, AutoBackup.setFolder(url) {
+                guard case .success(let url) = result else { return }
+                if folderPick == .restore {
+                    restoreURL = url
+                } else if AutoBackup.setFolder(url) {
                     folderName = url.lastPathComponent
                     if backupFrequency == .off { backupFrequency = .daily }
                 }
-            }
-            .fileImporter(isPresented: $pickingRestore, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result { restoreURL = url }
             }
             .confirmationDialog("Replace all your notebooks with this backup?",
                                 isPresented: Binding(get: { restoreURL != nil }, set: { if !$0 { restoreURL = nil } }),
@@ -433,6 +435,7 @@ struct LibrarySettingsView: View {
                 ForEach(AutoBackup.Frequency.allCases) { Text($0.title).tag($0) }
             }
             Button {
+                folderPick = .backupFolder
                 pickingFolder = true
             } label: {
                 HStack {
@@ -455,7 +458,7 @@ struct LibrarySettingsView: View {
                 }
             }
             .disabled(folderName == nil || working)
-            Button("Restore From Backup…") { pickingRestore = true }
+            Button("Restore From Backup…") { folderPick = .restore; pickingFolder = true }
                 .disabled(working)
             HStack {
                 Text("Last Backup")
@@ -540,8 +543,8 @@ private struct WhatsNewView: View {
     var body: some View {
         List {
             Section("1.16") {
-                ForEach(items, id: \.1) { item in
-                    Label(item.1, systemImage: item.0)
+                ForEach(items.indices, id: \.self) { i in
+                    Label(items[i].1, systemImage: items[i].0)
                 }
             }
         }

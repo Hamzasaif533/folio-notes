@@ -39,7 +39,7 @@ private struct FolioGlass<S: Shape>: ViewModifier {
         } else {
             content.background {
                 ZStack {
-                    shape.fill(bar || style == .clear ? .ultraThinMaterial : .regularMaterial)
+                    shape.fill(bar || style == .clear ? Material.ultraThinMaterial : Material.regularMaterial)
                     if let tint { shape.fill(tint.opacity(0.85)) }
                     shape.stroke(Color.primary.opacity(bar ? 0.14 : 0.08), lineWidth: 0.5)
                 }

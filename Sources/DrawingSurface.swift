@@ -20,7 +20,7 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // So the system asks this screen (and gets "none") about its editing gestures.
-        if view.window?.firstResponder == nil { becomeFirstResponder() }
+        if view.window?.folioFirstResponder == nil { becomeFirstResponder() }
     }
 
     var tool: InkTool = .none
@@ -752,9 +752,9 @@ final class PalmGestureRecognizer: UIGestureRecognizer {
 
 private extension UIView {
     /// The view (or a view inside it) that's first responder, if any.
-    var firstResponder: UIResponder? {
+    var folioFirstResponder: UIResponder? {
         if isFirstResponder { return self }
-        for v in subviews { if let r = v.firstResponder { return r } }
+        for v in subviews { if let r = v.folioFirstResponder { return r } }
         return nil
     }
 }
