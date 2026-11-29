@@ -24,6 +24,13 @@ final class LibraryStore: ObservableObject {
         load()
     }
 
+    /// After restoring a backup: read the library again from disk.
+    func reloadFromDisk() {
+        folders = []
+        notebooks = []
+        load()
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: indexURL),
               let index = try? JSONDecoder().decode(Index.self, from: data) else { return }

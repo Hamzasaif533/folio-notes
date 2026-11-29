@@ -319,23 +319,26 @@ struct PageSidebar: View {
             .padding(.horizontal, 12)
             .frame(height: 40)
             .background(Capsule().fill(Color.white.opacity(0.1)))
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(Filter.allCases, id: \.self) { f in
-                        Button { withAnimation(.easeOut(duration: 0.18)) { filter = f } } label: {
-                            Text(f.rawValue)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(filter == f ? Color.white : Theme.action)
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .background(Capsule().fill(filter == f ? Theme.action.opacity(0.7) : Color.clear))
-                                .overlay(Capsule().stroke(Color.white.opacity(filter == f ? 0 : 0.18), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+            // All four fit, so there's nothing to scroll (scrolling them used to close the panel).
+            HStack(spacing: 6) {
+                ForEach(Filter.allCases, id: \.self) { f in
+                    Button { withAnimation(.easeOut(duration: 0.18)) { filter = f } } label: {
+                        Text(f.rawValue)
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .foregroundStyle(filter == f ? Color.white : Theme.action)
+                            .padding(.horizontal, 8)
+                            .frame(height: 30)
+                            .frame(maxWidth: f == .bookmarks ? .infinity : nil)
+                            .background(Capsule().fill(filter == f ? Theme.action.opacity(0.7) : Color.clear))
+                            .overlay(Capsule().stroke(Color.white.opacity(filter == f ? 0 : 0.18), lineWidth: 1))
+                            .contentShape(Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            .scrollIndicators(.hidden)
+            .fixedSize(horizontal: false, vertical: true)
             ScrollViewReader { proxy in
                 ScrollView {
                     if shown.isEmpty {
@@ -433,33 +436,17 @@ struct PageSidebar: View {
         let base = PageThumb(index: canReorder ? slot : i, template: template, paper: paper,
                              selected: !selecting && i == current, image: thumbnail(i),
                              bookmarked: bookmarked(i), caption: outlineTitle(i),
+                             picked: selecting ? isPicked : nil,
                              onBookmark: { onToggleBookmark(i) },
                              menu: { pageMenu(i) })
-            .scaleEffect(selecting && isPicked ? 0.93 : 1)
             .overlay {
                 if selecting {
                     // While selecting, the whole thumbnail (bookmark and ⋯ included) just picks the page.
-                    ZStack(alignment: .topLeading) {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isPicked ? Self.pickTint.opacity(0.22) : Color.black.opacity(0.001))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(isPicked ? Self.pickTint : Color.white.opacity(0.25),
-                                              lineWidth: isPicked ? 3 : 1))
-                        Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 26, weight: .semibold))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, isPicked ? Self.pickTint : Color.black.opacity(0.35))
-                            .background(Circle().fill(isPicked ? Color.white : Color.black.opacity(0.25)).padding(3))
-                            .padding(6)
-                            .scaleEffect(isPicked ? 1.08 : 1)
-                    }
-                    .padding(-4)
-                    .contentShape(Rectangle())
-                    .onTapGesture { togglePick(i) }
-                    .transition(.opacity)
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture { togglePick(i) }
                 }
             }
-            .animation(.snappy(duration: 0.18), value: isPicked)
             .opacity(dragging == i ? 0.35 : 1)
             .id(i)
             .onTapGesture {
@@ -635,8 +622,12 @@ private struct PageThumb<MenuContent: View>: View {
     let image: UIImage?
     let bookmarked: Bool
     let caption: String?
+    /// nil when not selecting; otherwise whether this page is picked.
+    var picked: Bool? = nil
     let onBookmark: () -> Void
     @ViewBuilder let menu: () -> MenuContent
+
+    private static var pickTint: Color { Color(hex: "#0A84FF") }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -661,6 +652,9 @@ private struct PageThumb<MenuContent: View>: View {
                 .accessibilityLabel(bookmarked ? "Remove bookmark" : "Bookmark page")
             }
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.action : Color.clear, lineWidth: 3).padding(-5))
+            .overlay { if let picked { pickMark(picked) } }
+            .opacity(picked == false ? 0.55 : 1)
+            .scaleEffect(picked == true ? 0.94 : 1)
             HStack(spacing: 4) {
                 Text("\(index + 1)")
                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -680,6 +674,25 @@ private struct PageThumb<MenuContent: View>: View {
         }
         .contentShape(Rectangle())
         .animation(.easeOut(duration: 0.18), value: selected)
+        .animation(.snappy(duration: 0.18), value: picked)
+    }
+
+    /// Selecting: a blue tint, a thick blue ring and a tick on picked pages; an empty circle on the rest.
+    private func pickMark(_ on: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(on ? Self.pickTint.opacity(0.28) : Color.clear)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(on ? Self.pickTint : Color.white.opacity(0.35), lineWidth: on ? 4 : 1)
+            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 28, weight: .semibold))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, on ? Self.pickTint : Color.black.opacity(0.4))
+                .background(Circle().fill(on ? Color.white : Color.black.opacity(0.3)).padding(3))
+                .padding(6)
+        }
+        .padding(-4)
+        .allowsHitTesting(false)
     }
 }
 

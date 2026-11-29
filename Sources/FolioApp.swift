@@ -7,6 +7,8 @@ struct FolioApp: App {
     @StateObject private var themes = ThemeCenter()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() { Power.shared.start() }
+
     var body: some Scene {
         WindowGroup {
             LibraryView()
@@ -16,6 +18,7 @@ struct FolioApp: App {
                 .environmentObject(tools)
                 .environmentObject(themes)
                 .tint(Theme.accent)
+                .modifier(PowerAnimations())
                 .preferredColorScheme(themes.appearance.scheme)
                 // Shown from up here so it stays open while the library behind it changes theme.
                 .sheet(isPresented: $themes.showPicker) {
@@ -26,7 +29,10 @@ struct FolioApp: App {
                 // "Open in Folio" and the share sheet.
                 .onOpenURL { url in ImportInbox.shared.receive(url) }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { ImportInbox.shared.scan() }
+                    if phase == .active {
+                        ImportInbox.shared.scan()
+                        AutoBackup.runIfDue(store: store)
+                    }
                 }
         }
     }

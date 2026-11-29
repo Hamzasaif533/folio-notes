@@ -152,7 +152,8 @@ final class PDFTileView: UIView {
         isUserInteractionEnabled = false
         if let tiled = layer as? CATiledLayer {
             tiled.levelsOfDetail = 8
-            tiled.levelsOfDetailBias = 4
+            // Battery Saver stops one step sooner when zooming far in: fewer, cheaper redraws.
+            tiled.levelsOfDetailBias = Power.saverOn ? 3 : 4
             tiled.tileSize = CGSize(width: 512, height: 512)
         }
     }

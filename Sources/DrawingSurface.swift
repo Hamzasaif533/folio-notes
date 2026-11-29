@@ -11,6 +11,18 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
     let undo = UndoManager()
     override var undoManager: UndoManager? { undo }
 
+    /// iPadOS's own three-finger gestures (double-tap or swipe left = Undo, the Undo/Copy/Paste bar)
+    /// clashed with Folio's three-finger tap to redo: two quick redos became an undo. Folio's
+    /// two- and three-finger taps do undo and redo here instead.
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // So the system asks this screen (and gets "none") about its editing gestures.
+        if view.window?.firstResponder == nil { becomeFirstResponder() }
+    }
+
     var tool: InkTool = .none
     var inputMode: DrawingInput = .pencilOnly
     var rulerOn = false
@@ -734,5 +746,15 @@ final class PalmGestureRecognizer: UIGestureRecognizer {
 
     static func isPalm(_ t: UITouch) -> Bool {
         t.type == .direct && t.majorRadius > palmRadius
+    }
+}
+
+
+private extension UIView {
+    /// The view (or a view inside it) that's first responder, if any.
+    var firstResponder: UIResponder? {
+        if isFirstResponder { return self }
+        for v in subviews { if let r = v.firstResponder { return r } }
+        return nil
     }
 }

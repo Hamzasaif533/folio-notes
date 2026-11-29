@@ -272,7 +272,7 @@ struct MoreMenu: View {
     let inOutline: Bool
     let zoomBoxOn: Bool
     let readOnly: Bool
-    @Binding var horizontal: Bool
+    @Binding var layout: PageLayout
     @Binding var inputMode: DrawingInput
     @Binding var toolsDock: ToolbarDock
     @Binding var colorsDock: ToolbarDock
@@ -330,9 +330,8 @@ struct MoreMenu: View {
                 MenuBlock {
                     if !isCanvas {
                         settingRow(icon: "rectangle.split.2x1", title: "View Mode") {
-                            Picker("View Mode", selection: $horizontal) {
-                                Text("Vertical").tag(false)
-                                Text("Horizontal").tag(true)
+                            Picker("View Mode", selection: $layout) {
+                                ForEach(PageLayout.allCases) { l in Text(l.title).tag(l) }
                             }
                         }
                     }

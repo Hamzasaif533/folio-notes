@@ -242,14 +242,15 @@ struct PomodoroPanel: View {
             }
             .pickerStyle(.segmented)
 
-            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            // Once a second (every half second kept the screen redrawing nonstop).
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 ZStack {
                     Circle().stroke(Color.white.opacity(0.1), lineWidth: 12)
                     Circle()
                         .trim(from: 0, to: max(0.001, 1 - timer.progress(at: ctx.date)))
                         .stroke(timer.phase.color, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 0.5), value: timer.progress(at: ctx.date))
+                        .animation(timer.isRunning ? .linear(duration: 1) : nil, value: timer.progress(at: ctx.date))
                     VStack(spacing: 4) {
                         Text(Pomodoro.format(timer.timeLeft(at: ctx.date)))
                             .font(.system(size: 46, weight: .semibold, design: .rounded).monospacedDigit())
@@ -405,7 +406,8 @@ struct PomodoroPill: View {
     @ObservedObject var timer: Pomodoro
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+        // Paused: nothing changes, so nothing ticks.
+        TimelineView(PillSchedule(running: timer.isRunning)) { ctx in
             HStack(spacing: 7) {
                 ZStack {
                     Circle().stroke(Color.primary.opacity(0.15), lineWidth: 3)
@@ -465,6 +467,21 @@ struct PomodoroBadge: View {
             guard let f else { return }
             onFinish(f)
             timer.finished = nil
+        }
+    }
+}
+
+
+/// Every second while the Pomodoro runs; never while it's paused.
+private struct PillSchedule: TimelineSchedule {
+    let running: Bool
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var next: Date? = startDate
+        let step: TimeInterval = mode == .lowFrequency ? 60 : 1
+        return AnyIterator {
+            guard let d = next else { return nil }
+            next = running ? d.addingTimeInterval(step) : nil
+            return d
         }
     }
 }

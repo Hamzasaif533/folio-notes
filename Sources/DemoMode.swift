@@ -10,6 +10,7 @@ enum DemoMode {
     static var focus: Bool { args.contains("-FolioFocus") }
     static var showPen: Bool { args.contains("-FolioShowPen") }
     static var showFolders: Bool { args.contains("-FolioShowFolders") }
+    static var twoPages: Bool { args.contains("-FolioTwoPages") }
     static var squeeze: Bool { args.contains("-FolioSqueeze") }
     static var sidebar: Bool { args.contains("-FolioSidebar") }
     static var openCanvas: Bool { args.contains("-FolioOpenCanvas") }

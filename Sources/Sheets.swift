@@ -262,6 +262,11 @@ struct NotebookSheet: View {
             darkPages = current.isDarkPages
         } else if isCanvas {
             template = .dotted
+        } else {
+            // Settings > Notebooks.
+            template = NotebookDefaults.template
+            paper = NotebookDefaults.paper
+            format = NotebookDefaults.format
         }
     }
 

@@ -55,7 +55,7 @@ struct SurfaceHost: UIViewControllerRepresentable {
     let editorTool: EditorTool
     let feel: InkFeel
     let readOnly: Bool
-    let horizontal: Bool
+    let layout: PageLayout
     let textColor: String
     let textSize: CGFloat
     let tapeColor: String
@@ -67,7 +67,7 @@ struct SurfaceHost: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> DrawingSurfaceController {
         let vc: DrawingSurfaceController = notebook.isCanvas
             ? CanvasViewController(store: store, notebook: notebook)
-            : PagesViewController(store: store, notebook: notebook, horizontal: horizontal)
+            : PagesViewController(store: store, notebook: notebook, layout: layout)
         let ctrl = controller
         vc.onPageChanged = { i, n in
             DispatchQueue.main.async {
@@ -133,7 +133,7 @@ struct SurfaceHost: UIViewControllerRepresentable {
         vc.tapeWidth = tapeWidth
         vc.setMode(tool: editorTool, feel: feel, readOnly: readOnly)
         if vc.zoomLocked != controller.zoomLocked { vc.zoomLocked = controller.zoomLocked }
-        (vc as? PagesViewController)?.setHorizontal(horizontal)
+        (vc as? PagesViewController)?.setLayout(layout)
     }
 }
 
@@ -208,7 +208,7 @@ struct EditorView: View {
     @StateObject private var controller = EditorController()
     @AppStorage("folio.toolbarDock") private var dockRaw = ToolbarDock.top.rawValue
     @AppStorage("folio.colorbarDock") private var colorDockRaw = ToolbarDock.top.rawValue
-    @AppStorage("folio.horizontalPages") private var horizontal = false
+    @AppStorage("folio.pageLayout") private var pageLayout: PageLayout = PageLayout.saved
     @State private var showToolSettings = false
     @State private var focusMode = false
     @State private var showPaper = false
@@ -278,7 +278,7 @@ struct EditorView: View {
         GeometryReader { geo in
             ZStack {
                 SurfaceHost(store: store, notebook: notebook, tool: tools.inkTool, editorTool: tools.tool,
-                            feel: tools.pen.inkFeel, readOnly: readOnly, horizontal: horizontal,
+                            feel: tools.pen.inkFeel, readOnly: readOnly, layout: pageLayout,
                             textColor: tools.textColorHex, textSize: tools.textSize,
                             tapeColor: tools.tapeColorHex, tapeWidth: tools.tapeWidth,
                             inputMode: tools.inputMode, ruler: tools.rulerActive, controller: controller)
@@ -437,8 +437,18 @@ struct EditorView: View {
             Text("This can't be undone.")
         }
         .onChange(of: controller.doubleTaps) { _, _ in
-            tools.toggleEraser()
-            showToast(tools.toolTitle)
+            switch PencilTapAction.current {
+            case .eraser:
+                tools.toggleEraser()
+                showToast(tools.toolTitle)
+            case .quickMenu:
+                let b = UIScreen.main.bounds
+                withAnimation(.easeOut(duration: 0.18)) {
+                    controller.squeezePoint = controller.squeezePoint == nil ? CGPoint(x: b.midX, y: b.midY * 0.9) : nil
+                }
+            case .nothing:
+                break
+            }
         }
         .onChange(of: controller.pageIndex) { _, _ in flashPageBadge() }
         .onChange(of: controller.messageCount) { _, _ in showToast(controller.lastMessage) }
@@ -743,7 +753,7 @@ struct EditorView: View {
                              inOutline: currentPageId.flatMap(currentNotebook.outlineTitle) != nil,
                              zoomBoxOn: controller.zoomBoxOpen,
                              readOnly: readOnly,
-                             horizontal: $horizontal,
+                             layout: $pageLayout,
                              inputMode: $tools.inputMode,
                              toolsDock: Binding(get: { toolsDock }, set: { d in withAnimation(.spring) { dockRaw = d.rawValue; toolsPlaceRaw = "" } }),
                              colorsDock: Binding(get: { colorsDock }, set: { d in withAnimation(.spring) { colorDockRaw = d.rawValue; colorsPlaceRaw = "" } }),
@@ -857,9 +867,10 @@ struct EditorView: View {
             case .zoomBox:
                 extraAction(item, on: controller.zoomBoxOpen) { perform(.zoomBox) }
             case .viewMode:
-                extraAction(item, on: horizontal) {
-                    horizontal.toggle()
-                    showToast(horizontal ? "Horizontal pages" : "Vertical pages")
+                extraAction(item, on: pageLayout != .vertical) {
+                    let all = PageLayout.allCases
+                    pageLayout = all[((all.firstIndex(of: pageLayout) ?? 0) + 1) % all.count]
+                    showToast(pageLayout.title + " pages")
                 }
             case .bookmark:
                 extraAction(item, on: currentPageId.map(currentNotebook.isBookmarked) ?? false) { perform(.bookmark) }
@@ -1166,14 +1177,21 @@ struct EditorView: View {
     private var bottomPill: some View {
         HStack(spacing: 0) {
             if !isCanvas {
-                Button { showSidebar.toggle() } label: {
-                    Image(systemName: "sidebar.left")
+                // How pages are laid out (the pages panel opens from the top bar or by swiping in from the left).
+                Menu {
+                    Picker("Pages", selection: $pageLayout) {
+                        ForEach(PageLayout.allCases) { l in
+                            Label(l.title, systemImage: l.icon).tag(l)
+                        }
+                    }
+                } label: {
+                    Image(systemName: pageLayout.icon)
                         .font(.system(size: 16, weight: .medium))
                         .frame(width: 44, height: 38)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(PressableStyle())
-                .accessibilityLabel("Pages")
+                .menuOrder(.fixed)
+                .accessibilityLabel("Page Layout")
                 pillDivider
                 Text("\(controller.pageIndex + 1) of \(controller.pageCount)")
                     .contentTransition(.numericText())
@@ -1586,7 +1604,7 @@ struct EditorView: View {
         if DemoMode.enabled { toolsPlaceRaw = ""; colorsPlaceRaw = "" }
         if let d = DemoMode.dock { dockRaw = d.rawValue } else if DemoMode.enabled { dockRaw = ToolbarDock.top.rawValue }
         if DemoMode.enabled { colorDockRaw = (DemoMode.colorsDock ?? .top).rawValue }
-        if DemoMode.enabled { horizontal = DemoMode.horizontal }
+        if DemoMode.enabled { pageLayout = DemoMode.twoPages ? .twoPages : (DemoMode.horizontal ? .horizontal : .vertical) }
         if DemoMode.enabled { tools.toolbarItems = DemoMode.customize ? ToolbarItemKind.defaults + [.tape, .zoomBox, .stickyNote] : ToolbarItemKind.defaults }
         if DemoMode.textTool { tools.tool = .text }
         if DemoMode.tapeTool { tools.tool = .tape }

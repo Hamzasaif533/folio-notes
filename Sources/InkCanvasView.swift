@@ -123,13 +123,28 @@ final class InkCanvasView: UIView {
     /// Replaces all the ink (loading a page, undo, the zoom box keeping in step).
     func setDrawing(_ d: InkDrawing) {
         guard d != drawing else { return }
+        let old = drawing
         drawing = d
         if let sel = selection, !sel.ids.isSubset(of: Set(d.strokes.map { $0.id })) {
             selection = nil
             hideSelectionChrome()
         }
         publish()
-        setNeedsDisplay()
+        // Undo and redo usually add or take away a few strokes: redraw only where they are.
+        if let r = Self.changedArea(old.strokes, d.strokes) { invalidate(r) } else { setNeedsDisplay() }
+    }
+
+    /// Where two drawings differ, or nil when it's simpler to redraw everything.
+    private static func changedArea(_ a: [InkStroke], _ b: [InkStroke]) -> CGRect? {
+        guard !a.isEmpty, !b.isEmpty else { return nil }
+        let ia = Set(a.map(\.id)), ib = Set(b.map(\.id))
+        // Same strokes in a new order: the layering changed everywhere they overlap.
+        guard ia != ib else { return nil }
+        var r = CGRect.null
+        var n = 0
+        for s in a where !ib.contains(s.id) { r = r.union(s.bounds); n += 1 }
+        for s in b where !ia.contains(s.id) { r = r.union(s.bounds); n += 1 }
+        return n == 0 || n > 60 ? nil : r
     }
 
     private func publish() {

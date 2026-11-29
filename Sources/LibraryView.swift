@@ -87,7 +87,9 @@ struct LibraryView: View {
         if case .folder(let id) = selection { folderId = id }
         let nb = store.createNotebook(title: "", folderId: folderId,
                                       cover: CoverStyle(paletteIndex: Int.random(in: 0..<Theme.coverPalettes.count), pattern: .plain),
-                                      template: kind == .canvas ? .dotted : .ruled, paper: .white, kind: kind)
+                                      template: kind == .canvas ? .dotted : NotebookDefaults.template,
+                                      paper: kind == .canvas ? .white : NotebookDefaults.paper, kind: kind,
+                                      format: kind == .canvas ? nil : NotebookDefaults.format)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { open(nb) }
     }
 
@@ -414,6 +416,8 @@ struct FolderMenu: View {
 
 struct NotesGridView: View {
     @EnvironmentObject var store: LibraryStore
+    @EnvironmentObject var tools: ToolState
+    @EnvironmentObject var themes: ThemeCenter
     @Binding var selection: SidebarItem
     var zoomNS: Namespace.ID? = nil
     let onOpen: (Notebook) -> Void
@@ -575,7 +579,12 @@ struct NotesGridView: View {
                 Button { showSettings = true } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
-                .sheet(isPresented: $showSettings) { LibrarySettingsView() }
+                .sheet(isPresented: $showSettings) {
+                    LibrarySettingsView()
+                        .environmentObject(store)
+                        .environmentObject(tools)
+                        .environmentObject(themes)
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -1070,32 +1079,5 @@ struct SectionTitle: View {
         Text(text)
             .font(.title3.weight(.semibold))
             .foregroundStyle(.primary.opacity(0.85))
-    }
-}
-
-/// App-wide settings, from the notebooks page.
-struct LibrarySettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("folio.lazyPages") private var lazyPages = true
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle("Load Only Nearby Pages", isOn: $lazyPages)
-                } header: {
-                    Text("Performance")
-                } footer: {
-                    Text("Only the pages around the one you're on are kept in memory, so big notebooks and PDFs open faster and use less battery. Turn it off if pages take a moment to appear when you scroll quickly. Takes effect the next time you open a notebook.")
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
     }
 }

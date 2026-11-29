@@ -10,6 +10,10 @@ final class PageView: UIView {
     let ink: InkCanvasView
     let backgroundView = UIImageView()
     let pdfView = PDFTileView()
+    /// A small finished picture of the PDF page under its tiles, so zooming never shows a blank page
+    /// while the sharp tiles are being drawn.
+    let pdfPreview = UIImageView()
+    private var previewToken = 0
     let model: ElementModel
     let under: ElementsLayer
     let over: ElementsLayer
@@ -47,6 +51,7 @@ final class PageView: UIView {
 
     private func applyDark() {
         pdfView.dark = showsDark
+        makePDFPreview()
         ink.darkPaper = showsDark
         showBackground()
         rebuildTemplate()
@@ -55,6 +60,44 @@ final class PageView: UIView {
         didSet {
             pdfView.pdf = pdf
             pdfView.isHidden = pdf == nil
+            makePDFPreview()
+        }
+    }
+
+    private static let previewQueue = DispatchQueue(label: "folio.pdfpreview", qos: .userInitiated)
+
+    /// Draws the PDF page once, small, in the background.
+    private func makePDFPreview() {
+        previewToken += 1
+        let token = previewToken
+        guard let pdf, pdfView.pdf === pdf else {
+            pdfPreview.image = nil
+            pdfPreview.isHidden = true
+            return
+        }
+        let o = extent.originalRect.size
+        let dark = showsDark
+        guard o.width > 0, o.height > 0 else { return }
+        Self.previewQueue.async { [weak self] in
+            let k = 1100 / max(o.width, o.height)
+            let size = CGSize(width: (o.width * k).rounded(), height: (o.height * k).rounded())
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = 1
+            fmt.opaque = true
+            let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+                if dark {
+                    PaperColor.darkImport.setFill()
+                } else {
+                    UIColor.white.setFill()
+                }
+                ctx.fill(CGRect(origin: .zero, size: size))
+                pdf.draw(in: CGRect(origin: .zero, size: size), ctx: ctx.cgContext, dark: dark)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.previewToken == token else { return }
+                self.pdfPreview.image = img
+                self.pdfPreview.isHidden = false
+            }
         }
     }
 
@@ -76,6 +119,9 @@ final class PageView: UIView {
         backgroundView.contentMode = .scaleAspectFit
         backgroundView.isHidden = true
         addSubview(backgroundView)
+        pdfPreview.isHidden = true
+        pdfPreview.contentMode = .scaleToFill
+        addSubview(pdfPreview)
         pdfView.isHidden = true
         addSubview(pdfView)
         addSubview(under)
@@ -124,6 +170,7 @@ final class PageView: UIView {
         ink.zoomChanged()
         let o = extent.originalRect
         backgroundView.frame = CGRect(x: o.minX * z, y: o.minY * z, width: o.width * z, height: o.height * z)
+        pdfPreview.frame = backgroundView.frame
         // Like the ink, the PDF keeps page units and is scaled (its tiles sharpen as you zoom).
         pdfView.setSize(o.size)
         pdfView.transform = CGAffineTransform(scaleX: z, y: z)
@@ -191,7 +238,31 @@ final class PageView: UIView {
     }
 }
 
-/// The scrolling stack of pages inside a notebook (down, or across in horizontal view).
+/// How a notebook's pages are laid out.
+enum PageLayout: String, CaseIterable, Identifiable {
+    case vertical, horizontal, twoPages
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .vertical: return "Vertical"
+        case .horizontal: return "Horizontal"
+        case .twoPages: return "Two Pages"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .vertical: return "rectangle.split.1x2"
+        case .horizontal: return "rectangle.split.2x1"
+        case .twoPages: return "book"
+        }
+    }
+    /// The setting before Two Pages existed was just "horizontal or not".
+    static var saved: PageLayout {
+        UserDefaults.standard.bool(forKey: "folio.horizontalPages") ? .horizontal : .vertical
+    }
+}
+
+/// The scrolling stack of pages inside a notebook (down, across, or two at a time like a book).
 final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate {
     private let scrollView = UIScrollView()
     private let contentView = UIView()
@@ -202,7 +273,13 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private var lastSize: CGSize = .zero
     private var isBaking = false
     private(set) var currentPage = 0
-    private(set) var horizontal = false
+    private(set) var layout: PageLayout = .vertical
+    /// Pages run across the screen (Horizontal and Two Pages).
+    var horizontal: Bool { layout != .vertical }
+    /// Two pages side by side, turned a pair at a time.
+    private var spreads: Bool { layout == .twoPages }
+    /// The gap between the two pages of a pair, in page units.
+    private static let spineUnits: CGFloat = 4
 
     private var saveTasks: [UUID: Task<Void, Never>] = [:]
     private var dirty: Set<UUID> = []
@@ -226,8 +303,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     override var scrollingView: UIScrollView? { scrollView }
     var currentPageId: UUID? { pageViews.indices.contains(currentPage) ? pageViews[currentPage].pageId : nil }
 
-    init(store: LibraryStore, notebook: Notebook, horizontal: Bool) {
-        self.horizontal = horizontal
+    init(store: LibraryStore, notebook: Notebook, layout: PageLayout) {
+        self.layout = layout
         super.init(store: store, notebook: notebook)
     }
 
@@ -272,7 +349,9 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     static var lazyPagesEnabled: Bool {
         UserDefaults.standard.object(forKey: "folio.lazyPages") as? Bool ?? true
     }
-    private let lazyPages = PagesViewController.lazyPagesEnabled
+    /// Battery Saver keeps fewer pages in memory and laid out.
+    private let saver = Power.saverOn
+    private lazy var lazyPages = PagesViewController.lazyPagesEnabled || saver
 
     private func makePage(_ id: UUID) -> PageView {
         let nbId = notebook.id
@@ -396,13 +475,18 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
               abs(size.width - lastSize.width) > 0.5 || (horizontal && abs(size.height - lastSize.height) > 0.5) else { return }
         let wasFit = lastSize == .zero || abs(docZoom - fitZoom) < 0.001
         // First layout: open on the page a search result asked for.
-        if lastSize == .zero, let start = Self.startPages.removeValue(forKey: notebook.id) {
+        let first = lastSize == .zero
+        if first, let start = Self.startPages.removeValue(forKey: notebook.id) ?? LastPages.page(for: notebook.id) {
             currentPage = max(0, min(start, pageViews.count - 1))
         }
         let anchor = currentPage
         lastSize = size
         fitZoom = computeFit()
         docZoom = wasFit ? fitZoom : min(max(docZoom, minZoom), maxZoom)
+        // Settings > Start Zoom: the whole page on screen instead of its width.
+        if first, !horizontal, UserDefaults.standard.bool(forKey: "folio.startFitPage") {
+            docZoom = max(minZoom, min(fitZoom, (size.height - 24) / max(fitBase.height, 1)))
+        }
         isBaking = true
         scrollView.zoomScale = 1
         isBaking = false
@@ -427,6 +511,11 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private func computeFit() -> CGFloat {
         let ps = fitBase
         let w = view.bounds.width
+        if spreads {
+            // Both pages of a pair on screen.
+            let pairW = ps.width * 2 + Self.spineUnits
+            return max(min(w / pairW, (view.bounds.height - 24) / ps.height), 0.1)
+        }
         if horizontal {
             // Whole page on screen, side by side like a book.
             return max(min(w / ps.width, (view.bounds.height - 24) / ps.height), 0.1)
@@ -434,11 +523,12 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         return w / ps.width
     }
 
-    /// Down (default) or across, like Noteshelf's View Mode.
-    func setHorizontal(_ on: Bool) {
-        guard on != horizontal else { return }
+    /// Down (default), across, or two pages at a time.
+    func setLayout(_ l: PageLayout) {
+        guard l != layout else { return }
         let page = currentPage
-        horizontal = on
+        layout = l
+        let on = horizontal
         scrollView.alwaysBounceVertical = !on
         scrollView.alwaysBounceHorizontal = on
         isBaking = true
@@ -468,10 +558,16 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         var offsets: [CGFloat] = []
         var along: CGFloat = 0
         var across: CGFloat = horizontal ? ps.height : ps.width
-        for pv in pageViews {
+        for (i, pv) in pageViews.enumerated() {
             let s = pv.unitSize
             offsets.append(along)
-            along += (horizontal ? s.width : s.height) + g
+            if spreads && i % 2 == 0 && i + 1 < pageViews.count {
+                // The left page of a pair: its partner follows just across the spine.
+                along += s.width + Self.spineUnits
+            } else {
+                // Pairs sit a little further apart than single pages, like turning a page.
+                along += (horizontal ? s.width : s.height) + (spreads ? g * 3 : g)
+            }
             across = max(across, horizontal ? s.height : s.width)
         }
         // The New Page card after the last page keeps the same size on screen at any zoom.
@@ -509,7 +605,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private func applyZoomToNearbyPages(force: Bool = false) {
         let z = docZoom
         let visible = scrollView.convert(scrollView.bounds, to: contentView)
-        let margin = horizontal ? visible.width : visible.height
+        let margin = (horizontal ? visible.width : visible.height) * (saver ? 0.5 : 1)
         let near = visible.insetBy(dx: horizontal ? -margin : 0, dy: horizontal ? 0 : -margin)
         // Pages are let go a bit further out than they're loaded, so scrolling back and
         // forth doesn't keep reloading the same page.
@@ -532,8 +628,15 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         let extra: CGFloat = zoomBox == nil ? 0 : ZoomBox.panelHeight + 40
         if horizontal {
             // Room on both sides so any page can sit in the middle of the screen.
-            let unitW = pageViews.indices.contains(currentPage) ? pageViews[currentPage].unitSize.width
+            var unitW = pageViews.indices.contains(currentPage) ? pageViews[currentPage].unitSize.width
                                                                  : TemplateRenderer.pageSize.width
+            if spreads {
+                // The whole pair sits in the middle (a last page on its own keeps the pair's width).
+                let left = currentPage - currentPage % 2
+                let lw = pageViews.indices.contains(left) ? pageViews[left].unitSize.width : unitW
+                let rw = pageViews.indices.contains(left + 1) ? pageViews[left + 1].unitSize.width : lw
+                unitW = lw + Self.spineUnits + rw
+            }
             let pageW = unitW * docZoom * scrollView.zoomScale
             let h = max(0, (scrollView.bounds.width - pageW) / 2)
             let vertical = max(0, (scrollView.bounds.height - cs.height) / 2)
@@ -609,12 +712,16 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         guard sv === scrollView, horizontal, abs(docZoom * sv.zoomScale - fitZoom) < 0.01 else { return }
         guard !pageOffsets.isEmpty else { return }
         let x = (target.pointee.x + sv.contentInset.left) / docZoom
-        var index = pageOffsets.indices.min { abs(pageOffsets[$0] - x) < abs(pageOffsets[$1] - x) } ?? currentPage
-        if velocity.x > 0.2 { index = min(index, currentPage + 1) } else if velocity.x < -0.2 { index = max(index, currentPage - 1) }
-        index = min(max(index, 0), pageOffsets.count - 1)
+        // Two Pages turns a pair at a time: only left pages are stops.
+        let step = spreads ? 2 : 1
+        let stops = Array(stride(from: 0, to: pageOffsets.count, by: step))
+        let here = currentPage - currentPage % step
+        var index = stops.min { abs(pageOffsets[$0] - x) < abs(pageOffsets[$1] - x) } ?? here
+        if velocity.x > 0.2 { index = min(index, here + step) } else if velocity.x < -0.2 { index = max(index, here - step) }
+        index = min(max(index, 0), stops.last ?? 0)
         // Past the last page lies the New Page card.
-        let last = pageOffsets.count - 1
-        if currentPage == last, index == last, velocity.x > 0.2 {
+        let last = stops.last ?? 0
+        if here == last, index == last, velocity.x > 0.2 {
             target.pointee.x = clamped(CGPoint(x: CGFloat.greatestFiniteMagnitude, y: 0)).x
             return
         }
@@ -632,12 +739,15 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         idx = min(max(idx, 0), pageViews.count - 1)
         if force || idx != currentPage {
             currentPage = idx
+            LastPages.set(idx, for: notebook.id)
             onPageChanged?(idx, pageViews.count)
         }
     }
 
     func scrollTo(page: Int, animated: Bool) {
         guard pageViews.indices.contains(page) else { return }
+        // In Two Pages, a page is shown with its partner.
+        let page = spreads ? page - page % 2 : page
         let start = pageOffsets.indices.contains(page) ? pageOffsets[page] : CGFloat(page) * pageStep
         let d = start * docZoom * scrollView.zoomScale
         let p = horizontal
