@@ -8,6 +8,8 @@ import SwiftUI
 final class PageView: UIView {
     let pageId: UUID
     let ink: InkCanvasView
+    /// The highlights, under the ink and blended so the text under them stays dark.
+    let marks = HighlightTileView()
     let backgroundView = UIImageView()
     let pdfView = PDFTileView()
     /// A small finished picture of the PDF page under its tiles, so zooming never shows a blank page
@@ -65,6 +67,12 @@ final class PageView: UIView {
     }
 
     private static let previewQueue = DispatchQueue(label: "folio.pdfpreview", qos: .userInitiated)
+    /// Previews already drawn, so a page coming back shows its picture at once.
+    private static let previews: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 24
+        return c
+    }()
 
     /// Draws the PDF page once, small, in the background.
     private func makePDFPreview() {
@@ -78,6 +86,12 @@ final class PageView: UIView {
         let o = extent.originalRect.size
         let dark = showsDark
         guard o.width > 0, o.height > 0 else { return }
+        let key = "\(pageId.uuidString)-\(dark)" as NSString
+        if let hit = Self.previews.object(forKey: key) {
+            pdfPreview.image = hit
+            pdfPreview.isHidden = false
+            return
+        }
         Self.previewQueue.async { [weak self] in
             let k = 1100 / max(o.width, o.height)
             let size = CGSize(width: (o.width * k).rounded(), height: (o.height * k).rounded())
@@ -94,6 +108,7 @@ final class PageView: UIView {
                 pdf.draw(in: CGRect(origin: .zero, size: size), ctx: ctx.cgContext, dark: dark)
             }
             DispatchQueue.main.async {
+                Self.previews.setObject(img, forKey: key)
                 guard let self, self.previewToken == token else { return }
                 self.pdfPreview.image = img
                 self.pdfPreview.isHidden = false
@@ -125,8 +140,10 @@ final class PageView: UIView {
         pdfView.isHidden = true
         addSubview(pdfView)
         addSubview(under)
+        addSubview(marks)
         addSubview(ink)
         addSubview(over)
+        ink.highlights = marks
         rebuildTemplate()
     }
 
@@ -167,6 +184,9 @@ final class PageView: UIView {
         ink.setSize(unitSize)
         ink.transform = CGAffineTransform(scaleX: z, y: z)
         ink.center = CGPoint(x: size.width / 2, y: size.height / 2)
+        marks.bounds = ink.bounds
+        marks.transform = ink.transform
+        marks.center = ink.center
         ink.zoomChanged()
         let o = extent.originalRect
         backgroundView.frame = CGRect(x: o.minX * z, y: o.minY * z, width: o.width * z, height: o.height * z)
@@ -401,6 +421,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     private func unloadPage(_ pv: PageView) {
         guard pv.isLoaded, pv !== zoomBox?.page else { return }
+        // Never the page you're on or its neighbours (its partner in Two Pages).
+        if let i = pageViews.firstIndex(where: { $0 === pv }), abs(i - currentPage) <= (spreads ? 2 : 1) { return }
         if dirty.contains(pv.pageId) { save(pageId: pv.pageId) }
         pv.unload()
     }
@@ -551,7 +573,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     /// Pages can differ in size once space has been added to them.
     private var pageOffsets: [CGFloat] = []
 
-    private func layoutPages() {
+    private func layoutPages(nearby: Bool = true) {
         let z = docZoom
         let ps = fitBase
         let g = Self.gapUnits
@@ -597,7 +619,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         updateInsets()
         // Re-render only the pages near the screen now; the rest catch up as you scroll to them.
         // Redrawing every page after each pinch blocked the next pinch in long notebooks.
-        applyZoomToNearbyPages(force: true)
+        if nearby { applyZoomToNearbyPages(force: true) }
         zoomBox?.refreshFrame()
     }
 
@@ -665,9 +687,13 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         let ratio = newZoom / (docZoom * scale)
         sv.zoomScale = 1
         docZoom = newZoom
-        layoutPages()
+        // Pages are picked (and let go) only once the scroll position is back where you were:
+        // in between, the old position points somewhere else and the page you're on would be
+        // let go and loaded again, which made the whole page (ink too) blink white.
+        layoutPages(nearby: false)
         sv.contentOffset = clamped(CGPoint(x: offset.x * ratio, y: offset.y * ratio))
         isBaking = false
+        applyZoomToNearbyPages(force: true)
         reportPage(force: true)
         reportZoom()
         positionSelectionMenu()
@@ -700,7 +726,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
         guard sv === scrollView else { return }
-        applyZoomToNearbyPages()
+        // While the zoom is being settled the position is half-way changed: leave pages alone.
+        if !isBaking { applyZoomToNearbyPages() }
         positionSelectionMenu()
         guard !isBaking else { return }
         reportPage(force: false)

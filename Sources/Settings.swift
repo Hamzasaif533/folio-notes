@@ -529,6 +529,11 @@ struct LibrarySettingsView: View {
 }
 
 private struct WhatsNewView: View {
+    private let latest: [(String, String)] = [
+        ("highlighter", "Highlighter: a flat chisel tip or a round one, and highlights sit under the text so it stays dark."),
+        ("doc.richtext", "Pages no longer flash white at the end of a pinch."),
+        ("checkmark.circle", "Every page shows its tick circle in Select, not just the ones you scroll to."),
+    ]
     private let items: [(String, String)] = [
         ("leaf", "Battery Saver: dims the screen, plain bars, no animations, fewer pages loaded. Plus a battery meter."),
         ("book", "Two Pages layout, and a layout menu on the bottom-left of a notebook."),
@@ -542,6 +547,11 @@ private struct WhatsNewView: View {
 
     var body: some View {
         List {
+            Section("1.17") {
+                ForEach(latest.indices, id: \.self) { i in
+                    Label(latest[i].1, systemImage: latest[i].0)
+                }
+            }
             Section("1.16") {
                 ForEach(items.indices, id: \.self) { i in
                     Label(items[i].1, systemImage: items[i].0)

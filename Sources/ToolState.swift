@@ -289,6 +289,10 @@ final class ToolState: ObservableObject {
     private var lastDrawingTool: EditorTool = .pen
     @Published var pen: PenPreset { didSet { save() } }
     @Published var highlighter: PenPreset { didSet { save() } }
+    /// The highlighter's tip: flat like a real chisel highlighter (default), or round.
+    @Published var highlighterFlat: Bool = UserDefaults.standard.object(forKey: "folio.highlighterFlat") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(highlighterFlat, forKey: "folio.highlighterFlat") }
+    }
     @Published var eraserMode: EraserMode { didSet { save() } }
     @Published var eraserWidth: CGFloat { didSet { save() } }
     @Published var favorites: [PenPreset] { didSet { save() } }
@@ -448,7 +452,8 @@ final class ToolState: ObservableObject {
             return .pen(InkPen(style: pen.inkStyle, colorHex: pen.colorHex, width: pen.width, opacity: pen.opacity,
                                feel: pen.inkFeel))
         case .highlighter:
-            return .pen(InkPen(style: .highlighter, colorHex: highlighter.colorHex, width: highlighter.width,
+            return .pen(InkPen(style: highlighterFlat ? .flatHighlighter : .highlighter,
+                               colorHex: highlighter.colorHex, width: highlighter.width,
                                opacity: highlighter.opacity))
         case .eraser:
             return .eraser(precise: eraserMode != .stroke, width: eraserWidth)

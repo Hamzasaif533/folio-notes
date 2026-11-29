@@ -3,13 +3,13 @@ import PencilKit // only to read notebooks saved before Folio had its own pens
 
 // MARK: - Model
 
-/// Folio's own pens. Stored as one byte per stroke: 0–5 are the pens, and 16–31 are the
+/// Folio's own pens. Stored as one byte per stroke: 0–6 are the pens, and 16–31 are the
 /// 1.9–1.10 flat-nib fountain pen at 16 levels of flatness.
 struct InkStyle: Hashable {
     let rawValue: UInt8
 
     init?(rawValue: UInt8) {
-        guard rawValue <= 5 || (16...31).contains(rawValue) else { return nil }
+        guard rawValue <= 6 || (16...31).contains(rawValue) else { return nil }
         self.rawValue = rawValue
     }
     private init(_ v: UInt8) { rawValue = v }
@@ -24,6 +24,11 @@ struct InkStyle: Hashable {
     /// The fountain pen since 1.11: an oval tip that spreads sideways as you press.
     /// Each stroke keeps its tip's shape (`InkTip`).
     static let oval = InkStyle(5)
+    /// Highlighter with a flat chisel tip (1.17): wide going across, narrow going up and down.
+    static let flatHighlighter = InkStyle(6)
+
+    /// Either highlighter (round or flat tip).
+    var isHighlighter: Bool { rawValue == 2 || rawValue == 6 }
 
     /// The flat-nib fountain pen at a flatness from 0 (square nib) to 1 (thinnest hairlines).
     static func nibStyle(flatness f: Double) -> InkStyle {
@@ -161,7 +166,7 @@ struct InkStroke: Identifiable, Equatable {
 
     func recolored(_ c: InkColor) -> InkStroke {
         var copy = InkStroke(style: style, color: c, points: points, tip: tip)
-        if style == .highlighter { copy.color.a = color.a }
+        if style.isHighlighter { copy.color.a = color.a }
         return copy
     }
 }
@@ -322,7 +327,7 @@ struct InkPen: Equatable {
 
     /// Line width for a pressure (0…1) and a direction of travel (radians).
     func width(pressure p: CGFloat, direction: CGFloat) -> CGFloat {
-        if style == .highlighter || shapes { return width }
+        if style.isHighlighter || shapes { return width }
         let k = CGFloat(feel.pressure)
         if style == .oval {
             // Width here is the tip's width: it spreads as you press, in step with the pressure
@@ -384,7 +389,7 @@ struct InkPen: Equatable {
 
     /// How far (page units) the pointed start and end reach.
     var taperLength: CGFloat {
-        style == .highlighter || shapes || style == .oval ? 0 : width * 7 * CGFloat(feel.tipSharpness)
+        style.isHighlighter || shapes || style == .oval ? 0 : width * 7 * CGFloat(feel.tipSharpness)
     }
 
     /// The oval pen's ends: a quick lift leaves a pointed tail; stopping before lifting leaves
@@ -447,14 +452,18 @@ enum InkRenderer {
     /// How see-through the highlighter is.
     static let highlighterAlpha: CGFloat = 0.38
 
-    /// Draws strokes in page units. Highlighter goes under the pens, like a real highlighter.
+    /// Which strokes to draw: pages draw their highlights in a layer of their own, under the ink.
+    enum Part { case all, pens, highlights }
+
+    /// Draws strokes in page units. Highlighter goes under the pens, like a real highlighter,
+    /// and is blended (multiply) with what's under it, so printed text stays dark and crisp.
     /// Highlights of the same colour are drawn together, so where they cross over each other
     /// (or themselves) they don't get darker, like one pass of a real highlighter.
     /// `dark` shows black ink light, for pages shown dark.
     static func draw(_ strokes: [InkStroke], in ctx: CGContext, rect: CGRect? = nil, hidden: Set<UUID> = [],
-                     dark: Bool = false) {
+                     dark: Bool = false, part: Part = .all) {
         var groups: [(color: InkColor, strokes: [InkStroke])] = []
-        for s in strokes where s.style == .highlighter && !hidden.contains(s.id) {
+        for s in strokes where part != .pens && s.style.isHighlighter && !hidden.contains(s.id) {
             if let rect, !rect.intersects(s.bounds) { continue }
             if let k = groups.firstIndex(where: { $0.color == s.color }) {
                 groups[k].strokes.append(s)
@@ -462,8 +471,8 @@ enum InkRenderer {
                 groups.append((s.color, [s]))
             }
         }
-        for g in groups { drawHighlighters(g.strokes, color: g.color.shown(dark: dark), in: ctx) }
-        for s in strokes where s.style != .highlighter && !hidden.contains(s.id) {
+        for g in groups { drawHighlighters(g.strokes, color: g.color.shown(dark: dark), multiply: !dark, in: ctx) }
+        for s in strokes where part != .highlights && !s.style.isHighlighter && !hidden.contains(s.id) {
             if let rect, !rect.intersects(s.bounds) { continue }
             drawPen(s, color: s.color.shown(dark: dark), in: ctx)
         }
@@ -488,20 +497,42 @@ enum InkRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawHighlighters(_ group: [InkStroke], color: InkColor, in ctx: CGContext) {
+    private static func drawHighlighters(_ group: [InkStroke], color: InkColor, multiply: Bool, in ctx: CGContext) {
         ctx.saveGState()
         ctx.setAlpha(highlighterAlpha * color.alpha)
+        // Multiply: the highlight tints the page and darkens nothing, so black text stays black.
+        if multiply { ctx.setBlendMode(.multiply) }
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.setStrokeColor(color.opaqueCG)
+        ctx.setFillColor(color.opaqueCG)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         for s in group {
-            ctx.setLineWidth(s.averageWidth)
-            ctx.addPath(centerline(s.points))
-            ctx.strokePath()
+            if s.style == .flatHighlighter {
+                ctx.addPath(chiselOutline(s.points))
+                ctx.fillPath(using: .winding)
+            } else {
+                ctx.setLineWidth(s.averageWidth)
+                ctx.addPath(centerline(s.points))
+                ctx.strokePath()
+            }
         }
         ctx.endTransparencyLayer()
         ctx.restoreGState()
+    }
+
+    /// The flat highlighter's chisel tip: a bar a third as thick as it is long, standing
+    /// nearly upright (leaning a little, like a highlighter held in the right hand).
+    static let chiselAngle: CGFloat = 104 * .pi / 180
+
+    /// The shape a flat highlighter leaves.
+    static func chiselOutline(_ pts: [InkPoint]) -> CGPath {
+        nibOutline(pts, thickness: 0.3, angle: chiselAngle)
+    }
+
+    /// A highlight's shape and whether it is filled (flat tip) or stroked along its middle (round tip).
+    static func highlightPath(_ pts: [InkPoint], style: InkStyle) -> (path: CGPath, filled: Bool) {
+        style == .flatHighlighter ? (chiselOutline(pts), true) : (centerline(pts), false)
     }
 
     /// The middle of the line, smoothed.
@@ -572,12 +603,12 @@ enum InkRenderer {
     /// A flat nib (a thin rectangle, `thickness` × its length) dragged along the line. Each step
     /// adds the exact area the nib sweeps (the convex hull of the nib at both ends), so the
     /// edges come out clean and smooth, with crisp angled ends.
-    static func nibOutline(_ pts: [InkPoint], thickness: CGFloat) -> CGPath {
+    static func nibOutline(_ pts: [InkPoint], thickness: CGFloat, angle: CGFloat = InkRenderer.nibAngle) -> CGPath {
         let path = CGMutablePath()
         guard !pts.isEmpty else { return path }
         let avg = CGFloat(pts.reduce(Float(0)) { $0 + $1.w }) / CGFloat(pts.count)
         let dense = densify(pts, spacing: max(0.3, min(1.0, avg * 0.2)))
-        let ux = cos(nibAngle), uy = sin(nibAngle)
+        let ux = cos(angle), uy = sin(angle)
         let nx = -uy, ny = ux
         func nib(_ p: InkPoint) -> [CGPoint] {
             let hl = max(p.width / 2, 0.3)

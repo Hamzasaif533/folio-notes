@@ -5,6 +5,58 @@ final class InkTiledLayer: CATiledLayer {
     override class func fadeDuration() -> CFTimeInterval { 0 }
 }
 
+/// A page's highlights, in a layer of their own between the page and the ink. The layer is
+/// blended with multiply, so the highlight tints the paper while printed text and ink under
+/// it stay fully dark. It sits under the ink, so pen writing stays on top.
+final class HighlightTileView: UIView {
+    override class var layerClass: AnyClass { InkTiledLayer.self }
+
+    private let lock = NSLock()
+    private var strokes: [InkStroke] = []
+    private var hidden: Set<UUID> = []
+    private var dark = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isHidden = true
+        if let tiled = layer as? CATiledLayer {
+            tiled.levelsOfDetail = 8
+            tiled.levelsOfDetailBias = 4
+            tiled.tileSize = CGSize(width: 512, height: 512)
+        }
+        layer.compositingFilter = "multiplyBlendMode"
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(strokes all: [InkStroke], hidden h: Set<UUID>, dark d: Bool) {
+        let marks = all.filter { $0.style.isHighlighter }
+        lock.lock()
+        strokes = marks
+        hidden = h
+        let darkChanged = dark != d
+        dark = d
+        lock.unlock()
+        isHidden = marks.isEmpty
+        // On a dark page multiply would hide the highlight, so it is drawn normally there.
+        if darkChanged {
+            layer.compositingFilter = d ? nil : "multiplyBlendMode"
+            setNeedsDisplay()
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        lock.lock()
+        let s = strokes, h = hidden, d = dark
+        lock.unlock()
+        InkRenderer.draw(s, in: ctx, rect: rect, hidden: h, dark: d, part: .highlights)
+    }
+}
+
 /// Folio's own writing surface. Its bounds are in page units and it is scaled on screen
 /// with a transform; the ink is drawn in tiles at the detail the zoom needs, so it stays
 /// sharp (and never disappears) however far you zoom in.
@@ -20,6 +72,31 @@ final class InkCanvasView: UIView {
     private var renderStrokes: [InkStroke] = []
     private var renderHidden: Set<UUID> = []
     private var renderDark = false
+    private var renderPart = InkRenderer.Part.all
+
+    /// Where this page's highlights are drawn (under the ink); nil draws them with the ink.
+    var highlights: HighlightTileView? {
+        didSet {
+            renderLock.lock()
+            renderPart = highlights == nil ? .all : .pens
+            renderLock.unlock()
+            highlights?.bounds = bounds
+            publish()
+            super.setNeedsDisplay()
+            highlights?.setNeedsDisplay()
+        }
+    }
+
+    // Every redraw of the ink is a redraw of its highlights too.
+    override func setNeedsDisplay() {
+        super.setNeedsDisplay()
+        highlights?.setNeedsDisplay()
+    }
+
+    override func setNeedsDisplay(_ rect: CGRect) {
+        super.setNeedsDisplay(rect)
+        highlights?.setNeedsDisplay(rect)
+    }
 
     /// The page is shown dark (dark imported pages): black ink is shown light.
     var darkPaper = false {
@@ -28,6 +105,7 @@ final class InkCanvasView: UIView {
             renderLock.lock()
             renderDark = darkPaper
             renderLock.unlock()
+            publish()
             setNeedsDisplay()
         }
     }
@@ -114,6 +192,7 @@ final class InkCanvasView: UIView {
     func setSize(_ size: CGSize) {
         guard size != bounds.size else { return }
         bounds = CGRect(origin: .zero, size: size)
+        highlights?.bounds = bounds
         setNeedsLayout()
         setNeedsDisplay()
     }
@@ -152,6 +231,7 @@ final class InkCanvasView: UIView {
         renderStrokes = drawing.strokes
         renderHidden = selection?.ids ?? []
         renderLock.unlock()
+        highlights?.update(strokes: drawing.strokes, hidden: selection?.ids ?? [], dark: darkPaper)
     }
 
     private func invalidate(_ r: CGRect) {
@@ -165,8 +245,9 @@ final class InkCanvasView: UIView {
         let strokes = renderStrokes
         let hidden = renderHidden
         let dark = renderDark
+        let part = renderPart
         renderLock.unlock()
-        InkRenderer.draw(strokes, in: ctx, rect: rect, hidden: hidden, dark: dark)
+        InkRenderer.draw(strokes, in: ctx, rect: rect, hidden: hidden, dark: dark, part: part)
     }
 
     /// Screen points per page unit right now.
@@ -406,7 +487,7 @@ final class InkCanvasView: UIView {
 
     /// Line width at this point, from pressure and (for a flat nib) the direction of travel.
     private func width(for t: UITouch, at loc: CGPoint, pen: InkPen) -> CGFloat {
-        if pen.style == .highlighter || pen.shapes { return pen.width }
+        if pen.style.isHighlighter || pen.shapes { return pen.width }
         var pressure: CGFloat = 0.5
         if t.type == .pencil, t.force > 0 {
             pressure = pow(min(max(t.force / 2.2, 0), 1), 0.6)
@@ -447,11 +528,17 @@ final class InkCanvasView: UIView {
             l.lineCap = .round
             l.lineJoin = .round
             l.opacity = Float(InkRenderer.highlighterAlpha * c.alpha)
+        } else if pen.style == .flatHighlighter {
+            l.strokeColor = nil
+            l.fillColor = c.opaqueCG
+            l.opacity = Float(InkRenderer.highlighterAlpha * c.alpha)
         } else {
             l.strokeColor = nil
             l.fillColor = c.opaqueCG
             l.opacity = Float(c.alpha)
         }
+        // A highlight being drawn tints what is under it without greying the text.
+        l.compositingFilter = pen.style.isHighlighter && !darkPaper ? "multiplyBlendMode" : nil
     }
 
     private func updateLive(pen: InkPen, predicted: [UITouch]) {
@@ -459,11 +546,11 @@ final class InkCanvasView: UIView {
         if let last = pts.last {
             for p in predicted { pts.append(InkPoint(location(p), w: last.width)) }
         }
-        if pen.style == .highlighter, Self.straightHighlighterEnabled, let a = pts.first, let b = pts.last, pts.count > 1 {
+        if pen.style.isHighlighter, Self.straightHighlighterEnabled, let a = pts.first, let b = pts.last, pts.count > 1 {
             pts = Self.straightHighlight(a.cg, b.cg).map { InkPoint($0, w: pen.width) }
         }
-        liveLayer.path = pen.style == .highlighter ? InkRenderer.centerline(pts)
-                                                   : InkRenderer.shape(pen.tapered(pts, end: false), style: pen.style, tip: pen.tip)
+        liveLayer.path = pen.style.isHighlighter ? InkRenderer.highlightPath(pts, style: pen.style).path
+                                                 : InkRenderer.shape(pen.tapered(pts, end: false), style: pen.style, tip: pen.tip)
     }
 
     private func finishStroke(pen: InkPen) {
@@ -479,12 +566,12 @@ final class InkCanvasView: UIView {
                    pen: pen)
             return
         }
-        if !pen.shapes, pen.style != .highlighter, Self.scribbleEnabled, scribbleErase(raw, pen: pen) { return }
+        if !pen.shapes, !pen.style.isHighlighter, Self.scribbleEnabled, scribbleErase(raw, pen: pen) { return }
         var stroke = InkStroke(style: pen.style, color: color,
                                points: pen.liftTapered(pen.tapered(points), speed: moveSpeed), tip: pen.tip)
         if pen.shapes, let clean = StrokeShaper.recognizeShape(points.map { $0.cg }) {
             stroke = InkStroke(style: pen.style, color: color, points: clean.map { InkPoint($0, w: pen.width) })
-        } else if pen.style == .highlighter, Self.straightHighlighterEnabled, let a = raw.first, let b = raw.last,
+        } else if pen.style.isHighlighter, Self.straightHighlighterEnabled, let a = raw.first, let b = raw.last,
                   raw.count > 1 {
             stroke = InkStroke(style: pen.style, color: color,
                                points: Self.straightHighlight(a, b).map { InkPoint($0, w: pen.width) })
@@ -507,11 +594,12 @@ final class InkCanvasView: UIView {
         let glow = CAShapeLayer()
         glow.actions = liveLayer.actions
         configure(glow, pen: pen)
-        glow.path = pen.style == .highlighter ? InkRenderer.centerline(stroke.points) : InkRenderer.shape(of: stroke)
+        glow.path = pen.style.isHighlighter ? InkRenderer.highlightPath(stroke.points, style: pen.style).path
+                                             : InkRenderer.shape(of: stroke)
         overlay.layer.insertSublayer(glow, below: liveLayer)
         liveLayer.path = nil
         // A highlight over the same colour looks darker while both show, so it goes sooner.
-        let keep = pen.style == .highlighter ? 0.18 : 0.45
+        let keep = pen.style.isHighlighter ? 0.18 : 0.45
         DispatchQueue.main.asyncAfter(deadline: .now() + keep) { glow.removeFromSuperlayer() }
         onCommit?(self, before, drawing)
     }
@@ -563,7 +651,7 @@ final class InkCanvasView: UIView {
         for i in 1..<raw.count { length += hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y) }
         // Short marks (a letter, a dot) never snap.
         guard length > 40 / ds else { return }
-        if pen.style != .highlighter, let clean = StrokeShaper.recognizeShape(raw), clean.count > 2 {
+        if let clean = StrokeShaper.recognizeShape(raw), clean.count > 2 {
             holdSnap = .shape(clean)
         } else if let a = raw.first, let b = raw.last, isStraightish(raw, a, b) {
             holdSnap = .line(start: a, end: StrokeShaper.snapAngle(from: a, to: b))
@@ -599,7 +687,7 @@ final class InkCanvasView: UIView {
 
     /// The width of what was being written, kept the same all along the snapped line.
     private func snapWidth(_ pen: InkPen) -> CGFloat {
-        guard pen.style != .highlighter, !points.isEmpty else { return pen.width }
+        guard !pen.style.isHighlighter, !points.isEmpty else { return pen.width }
         let sorted = points.map(\.width).sorted()
         return max(sorted[sorted.count / 2], 0.25)
     }
@@ -608,8 +696,8 @@ final class InkCanvasView: UIView {
         guard let pts = snappedPoints() else { return }
         let w = snapWidth(pen)
         let ip = pts.map { InkPoint($0, w: w) }
-        liveLayer.path = pen.style == .highlighter ? InkRenderer.centerline(ip)
-                                                   : InkRenderer.shape(ip, style: pen.style, tip: pen.tip)
+        liveLayer.path = pen.style.isHighlighter ? InkRenderer.highlightPath(ip, style: pen.style).path
+                                                 : InkRenderer.shape(ip, style: pen.style, tip: pen.tip)
     }
 
     // MARK: Pen gestures: scribble to erase, circle then tap to lasso

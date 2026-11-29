@@ -397,6 +397,9 @@ struct PageSidebar: View {
             version += 1
         }
         .onAppear { order = Array(0..<count) }
+        // Pages already on screen kept their old look when Select was turned on or off
+        // (each tile changes what it's wrapped in), so the list is built afresh.
+        .onChange(of: selecting) { _, _ in version += 1 }
     }
 
     private var header: some View {

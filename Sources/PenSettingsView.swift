@@ -546,39 +546,123 @@ struct HighlighterSettingsView: View {
     @AppStorage("folio.holdToSnap") private var holdToSnap = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 16) {
             Text("Highlighter")
                 .font(.system(size: 22, weight: .regular, design: .serif))
                 .frame(maxWidth: .infinity)
-            StrokePreview(style: .highlighter, color: tools.highlighter.uiColor, width: tools.highlighter.width)
-                .frame(height: 64)
-            HStack {
-                Text("Thickness").font(.subheadline.weight(.semibold))
-                Spacer()
-                Text(String(format: "%.0f pt", tools.highlighter.width)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 22) {
+                tipButton(flat: true)
+                tipButton(flat: false)
             }
-            Slider(value: $tools.highlighter.width, in: 4...50)
-            Text("Color").font(.subheadline.weight(.semibold))
-            ColorPalettePicker(hex: $tools.highlighter.colorHex)
-            Toggle(isOn: $straight) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Straight Highlights").font(.subheadline.weight(.semibold))
-                    Text("Every highlight is a straight line from where you start to where you lift.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            VStack(spacing: 0) {
+                Toggle("Hold to Convert to Shape", isOn: $holdToSnap)
+                    .padding(.horizontal, 16)
+                    .frame(height: 52)
+                Divider().padding(.leading, 16)
+                Toggle("Draw Straight Lines", isOn: $straight)
+                    .padding(.horizontal, 16)
+                    .frame(height: 52)
             }
-            Toggle(isOn: $holdToSnap) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Hold to Straighten").font(.subheadline.weight(.semibold))
-                    Text("Keep the Pencil still at the end of a highlight to make it straight.")
-                        .font(.caption).foregroundStyle(.secondary)
+            .font(.body)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Thickness").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(String(format: "%.0f pt", tools.highlighter.width))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                Slider(value: $tools.highlighter.width, in: 4...50)
+                ColorPalettePicker(hex: $tools.highlighter.colorHex)
             }
         }
         .padding(18)
-        .frame(width: 360)
-        .tint(Theme.action)
+        .frame(width: 340)
+        .tint(Color.green)
         .darkPanel()
+    }
+
+    private func tipButton(flat: Bool) -> some View {
+        let on = tools.highlighterFlat == flat
+        return Button {
+            tools.highlighterFlat = flat
+        } label: {
+            VStack(spacing: 6) {
+                HighlighterTipIcon(flat: flat, color: Color(hex: tools.highlighter.colorHex))
+                    .frame(width: 92, height: 120)
+                    .padding(.vertical, 8)
+                    .frame(width: 128, height: 140)
+                    .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(on ? Theme.action.opacity(0.35) : Color.white.opacity(0.1)))
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(on ? Theme.action : Color.clear, lineWidth: 2))
+                Text(flat ? "FLAT" : "ROUND")
+                    .font(.caption2.weight(.semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(on ? Color.white.opacity(0.75) : Color.white.opacity(0.35))
+            }
+        }
+        .buttonStyle(PressableStyle(scale: 0.95))
+        .accessibilityLabel(flat ? "Flat tip" : "Round tip")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A drawn highlighter: coloured cap, grey body, and the tip (a slanted chisel or a round
+/// bullet), with a sample of the mark it makes under the flat one.
+struct HighlighterTipIcon: View {
+    let flat: Bool
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let cx = w / 2
+            let bodyW = w * 0.62
+            // Cap.
+            ctx.fill(Path(CGRect(x: cx - bodyW / 2, y: 0, width: bodyW, height: h * 0.16)), with: .color(color))
+            // Body, narrowing to the tip.
+            var barrel = Path()
+            barrel.move(to: CGPoint(x: cx - bodyW / 2, y: h * 0.16))
+            barrel.addLine(to: CGPoint(x: cx + bodyW / 2, y: h * 0.16))
+            barrel.addLine(to: CGPoint(x: cx + bodyW / 2, y: h * 0.26))
+            barrel.addLine(to: CGPoint(x: cx + w * 0.13, y: h * 0.52))
+            barrel.addLine(to: CGPoint(x: cx - w * 0.13, y: h * 0.52))
+            barrel.addLine(to: CGPoint(x: cx - bodyW / 2, y: h * 0.26))
+            barrel.closeSubpath()
+            ctx.fill(barrel, with: .linearGradient(Gradient(colors: [Color(white: 0.5), Color(white: 0.78), Color(white: 0.52)]),
+                                                 startPoint: CGPoint(x: cx - bodyW / 2, y: 0),
+                                                 endPoint: CGPoint(x: cx + bodyW / 2, y: 0)))
+            if flat {
+                // Chisel: cut on a slant.
+                var tip = Path()
+                tip.move(to: CGPoint(x: cx - w * 0.13, y: h * 0.52))
+                tip.addLine(to: CGPoint(x: cx + w * 0.13, y: h * 0.52))
+                tip.addLine(to: CGPoint(x: cx + w * 0.13, y: h * 0.6))
+                tip.addLine(to: CGPoint(x: cx - w * 0.13, y: h * 0.72))
+                tip.closeSubpath()
+                ctx.fill(tip, with: .color(color))
+                // The mark it makes: a short zig-zag of flat strokes.
+                var mark = Path()
+                let y0 = h * 0.82, bandH = h * 0.1, stepX = w * 0.2
+                for i in 0..<3 {
+                    let x = cx - w * 0.32 + CGFloat(i) * stepX
+                    let dy: CGFloat = i % 2 == 0 ? 0 : -h * 0.03
+                    mark.addRect(CGRect(x: x, y: y0 + dy, width: stepX * 0.9, height: bandH))
+                }
+                ctx.fill(mark, with: .color(color.opacity(0.75)))
+            } else {
+                // Round bullet tip.
+                var tip = Path()
+                tip.move(to: CGPoint(x: cx - w * 0.09, y: h * 0.52))
+                tip.addLine(to: CGPoint(x: cx + w * 0.09, y: h * 0.52))
+                tip.addLine(to: CGPoint(x: cx + w * 0.09, y: h * 0.6))
+                tip.addArc(center: CGPoint(x: cx, y: h * 0.6), radius: w * 0.09,
+                           startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+                tip.closeSubpath()
+                ctx.fill(tip, with: .color(color))
+            }
+        }
     }
 }
 
