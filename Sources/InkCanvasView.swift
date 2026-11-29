@@ -13,7 +13,7 @@ final class HighlightTileView: UIView {
 
     private let lock = NSLock()
     private var strokes: [InkStroke] = []
-    private var hidden: Set<UUID> = []
+    private var hiddenIDs: Set<UUID> = []
     private var dark = false
 
     override init(frame: CGRect) {
@@ -36,7 +36,7 @@ final class HighlightTileView: UIView {
         let marks = all.filter { $0.style.isHighlighter }
         lock.lock()
         strokes = marks
-        hidden = h
+        hiddenIDs = h
         let darkChanged = dark != d
         dark = d
         lock.unlock()
@@ -51,7 +51,7 @@ final class HighlightTileView: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         lock.lock()
-        let s = strokes, h = hidden, d = dark
+        let s = strokes, h = hiddenIDs, d = dark
         lock.unlock()
         InkRenderer.draw(s, in: ctx, rect: rect, hidden: h, dark: d, part: .highlights)
     }
