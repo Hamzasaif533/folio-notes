@@ -530,7 +530,7 @@ struct LibrarySettingsView: View {
 
 private struct WhatsNewView: View {
     private let latest: [(String, String)] = [
-        ("highlighter", "Highlighter: a flat chisel tip or a round one, and highlights sit under the text so it stays dark."),
+        ("highlighter", "Highlighter: a flat chisel tip or a round one (tap the highlighter again to choose), and highlights sit under the text so it stays dark."),
         ("doc.richtext", "Pages no longer flash white at the end of a pinch."),
         ("checkmark.circle", "Every page shows its tick circle in Select, not just the ones you scroll to."),
     ]
@@ -547,7 +547,7 @@ private struct WhatsNewView: View {
 
     var body: some View {
         List {
-            Section("1.17") {
+            Section("1.17.1") {
                 ForEach(latest.indices, id: \.self) { i in
                     Label(latest[i].1, systemImage: latest[i].0)
                 }

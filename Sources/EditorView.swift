@@ -914,9 +914,9 @@ struct EditorView: View {
         return Button {
             guard !barJustMoved else { return }
             if selected {
-                // Tapping the chosen pen again offers the pen types; the eraser shows its options.
+                // Tapping the chosen pen again offers the pen types; the highlighter and eraser show their options.
                 if tool == .pen { showPenTypes = true }
-                if tool == .eraser { showToolSettings = true }
+                if tool == .eraser || tool == .highlighter { showToolSettings = true }
             } else {
                 tools.tool = tool
                 if tool == .text { showToast("Tap the page to type") }
