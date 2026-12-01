@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.17.1"
-    CURRENT_PROJECT_VERSION: "21"
+    MARKETING_VERSION: "1.18"
+    CURRENT_PROJECT_VERSION: "22"
 targets:
   Folio:
     type: application
@@ -48,6 +48,9 @@ targets:
         UIRequiresFullScreen: false
         NSCameraUsageDescription: "Folio uses the camera to scan documents and add photos to your pages."
         NSPhotoLibraryAddUsageDescription: "Folio saves pages you export to your photo library."
+        NSMicrophoneUsageDescription: "Folio records lectures with your notes, so you can tap your writing to hear what was said."
+        # Keeps a recording going while you look at another app.
+        UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

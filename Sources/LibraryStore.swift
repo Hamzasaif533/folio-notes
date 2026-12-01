@@ -618,6 +618,11 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Pages
 
+    /// A notebook's recordings and the list of what was written when.
+    nonisolated func audioDir(_ id: UUID) -> URL {
+        notebookDir(id).appendingPathComponent("Audio", isDirectory: true)
+    }
+
     nonisolated private func notebookDir(_ id: UUID) -> URL {
         root.appendingPathComponent(id.uuidString, isDirectory: true)
     }

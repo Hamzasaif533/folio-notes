@@ -539,6 +539,13 @@ struct LibrarySettingsView: View {
 
 private struct WhatsNewView: View {
     private let latest: [(String, String)] = [
+        ("mic", "Record with your notes: the writing you made lights up as it plays, and tapping your writing plays what was said then."),
+        ("square.and.arrow.up", "PDF export runs in the background with a progress bar, one page at a time."),
+        ("speedometer", "Smoother writing and pages panel: ink saves and page pictures are made in the background, using less memory."),
+        ("highlighter", "Highlights sit under the text in the zoom box and the canvas too, and show properly on Dark paper."),
+        ("externaldrive", "Backups skip days with no changes, and the copy kept before a restore can't be cleared by iOS."),
+    ]
+    private let previous: [(String, String)] = [
         ("highlighter", "Highlighter: a flat chisel tip or a round one (tap the highlighter again to choose), and highlights sit under the text so it stays dark."),
         ("doc.richtext", "Pages no longer flash white at the end of a pinch."),
         ("checkmark.circle", "Every page shows its tick circle in Select, not just the ones you scroll to."),
@@ -556,9 +563,14 @@ private struct WhatsNewView: View {
 
     var body: some View {
         List {
-            Section("1.17.1") {
+            Section("1.18") {
                 ForEach(latest.indices, id: \.self) { i in
                     Label(latest[i].1, systemImage: latest[i].0)
+                }
+            }
+            Section("1.17") {
+                ForEach(previous.indices, id: \.self) { i in
+                    Label(previous[i].1, systemImage: previous[i].0)
                 }
             }
             Section("1.16") {

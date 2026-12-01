@@ -332,6 +332,7 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
             let target = self.inkChanged(canvas, to: after)
             self.registerInkUndo(target, before: before, after: after)
         }
+        ink.onStroke = { [weak self] canvas, stroke in self?.strokeWritten(canvas, stroke) }
         ink.onObjectTouch = { [weak self] active in self?.objectTouch(active) }
         ink.onSelectionChanged = { [weak self] canvas in self?.selectionChanged(canvas) }
         ink.onErase = { [weak self] canvas, pts, r in self?.eraseTape(on: canvas, at: pts, radius: r) }
@@ -354,6 +355,9 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
     /// The ink on `canvas` changed to `drawing`. Subclasses save it (and keep a zoom box and its
     /// page in step), and return the view that owns the ink, for undo.
     func inkChanged(_ canvas: InkCanvasView, to drawing: InkDrawing) -> InkCanvasView { canvas }
+
+    /// A stroke was just written on `canvas` (pages link it to a recording that's running).
+    func strokeWritten(_ canvas: InkCanvasView, _ stroke: InkStroke) {}
 
     private func registerInkUndo(_ canvas: InkCanvasView, before: InkDrawing, after: InkDrawing) {
         undo.registerUndo(withTarget: self) { target in

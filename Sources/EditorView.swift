@@ -257,6 +257,8 @@ struct EditorView: View {
     @State private var showCalculator = false
     @State private var showBrowser = false
     @State private var showPomodoroFromPill = false
+    @ObservedObject private var audio = NotebookAudio.shared
+    @State private var showRecordings = false
     @Namespace private var toolNS
 
     /// Both bars stay fixed along the top edge.
@@ -507,6 +509,20 @@ struct EditorView: View {
             }
         }
         .onAppear(perform: runDemoHooks)
+        .onAppear { audio.open(notebookId: notebook.id, dir: store.audioDir(notebook.id)) }
+        .onDisappear { audio.close(notebookId: notebook.id) }
+        .onChange(of: audio.recordingId) { old, new in
+            if old != nil && new == nil && audio.notebookId == notebook.id {
+                showToast("Recording saved. Play it from the mic button")
+            }
+        }
+    }
+
+    /// This notebook is the one recording.
+    private var recordingHere: Bool { audio.isRecording && audio.notebookId == notebook.id }
+
+    private var audioBarShown: Bool {
+        audio.notebookId == notebook.id && (audio.isRecording || audio.hasPlayer)
     }
 
     private func openAddSpace() {
@@ -569,6 +585,21 @@ struct EditorView: View {
             // Split screen flashes both sides from its own view.
             if !inSplit { PomodoroEdgeFlash(timer: Pomodoro.shared) }
 
+            // Recording, or a recording open in the player.
+            if audioBarShown {
+                Group {
+                    if audio.isRecording {
+                        RecorderBar(audio: audio, clock: audio.clock)
+                    } else {
+                        PlayerBar(audio: audio, clock: audio.clock)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                // Above the page pill when the window is too narrow for both side by side.
+                .padding(.bottom, size.width < 1060 ? 66 : 14)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             if showBrowser {
                 FloatingBrowser(onClose: { withAnimation(.easeOut(duration: 0.2)) { showBrowser = false } })
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -578,12 +609,13 @@ struct EditorView: View {
             if showPageBadge && !isCanvas {
                 pageBadge
                     .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, (toolsDock == .bottom || colorsDock == .bottom) ? 128 : 22)
+                    .padding(.bottom, audioBarShown ? (size.width < 1060 ? 128 : 76) : 22)
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
         }
         .animation(.easeOut(duration: 0.2), value: showPageBadge)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: audioBarShown)
         .onPreferenceChange(BarSizeKey.self) { barSizes = $0 }
         .animation(.easeOut(duration: 0.2), value: tools.tool.hasContextBar)
         // The bars are see-through, so their icons follow the paper, not the system theme.
@@ -754,6 +786,21 @@ struct EditorView: View {
 
     private var rightGroup: some View {
         HStack(spacing: 0) {
+            Button { showRecordings = true } label: {
+                Image(systemName: recordingHere ? "mic.fill" : "mic")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(recordingHere ? Color.red : Color.primary)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Recordings")
+            .popover(isPresented: $showRecordings, arrowEdge: .top) {
+                RecordingsPanel(audio: audio, clock: audio.clock,
+                                onMessage: { showToast($0) },
+                                onClose: { showRecordings = false })
+                    .presentationCompactAdaptation(.popover)
+            }
             barButton("plus", label: "Add") { showAdd = true }
                 .popover(isPresented: $showAdd, arrowEdge: .top) {
                     AddMenu(isCanvas: isCanvas, pageImageItem: $pageImageItem, photoItem: $photoItem, onAction: perform)
@@ -792,7 +839,7 @@ struct EditorView: View {
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
         let items = extraItems
         // Leave room for the side groups; extra tools scroll when they don't fit.
-        let available = vertical ? size.height - 170 : size.width - (toolsDock == .top && size.width >= 820 ? 430 : 60)
+        let available = vertical ? size.height - 170 : size.width - (toolsDock == .top && size.width >= 820 ? 472 : 60)
         let room = max(88, available - 232)
         let extrasLength = CGFloat(items.count) * 44
         return layout {

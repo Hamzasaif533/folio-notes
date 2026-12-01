@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import Combine
 
 /// One page: paper colour + template lines (vector layers) or an imported page
 /// (a picture or a PDF page), objects under the ink, Folio's own ink, and tape on top.
@@ -20,6 +21,9 @@ final class PageView: UIView {
     let under: ElementsLayer
     let over: ElementsLayer
     private var templateLayers: [CAShapeLayer] = []
+    /// While a recording plays: soft marks behind the writing made at that moment.
+    private var audioGlow: CAShapeLayer?
+    private var audioRects: [CGRect] = []
     private(set) var zoom: CGFloat = 1
     /// Space added around this page (Add Space to Page).
     var extent: PageExtent = .zero
@@ -204,6 +208,38 @@ final class PageView: UIView {
         }
         layer.shadowPath = UIBezierPath(rect: rect).cgPath
         rebuildTemplate()
+        drawAudioGlow()
+    }
+
+    /// Lights up writing (boxes in page units) that was made at the moment being played.
+    func showAudioGlow(_ rects: [CGRect]) {
+        guard rects != audioRects else { return }
+        audioRects = rects
+        drawAudioGlow()
+    }
+
+    private func drawAudioGlow() {
+        if audioRects.isEmpty && audioGlow == nil { return }
+        let l: CAShapeLayer
+        if let g = audioGlow { l = g } else {
+            l = CAShapeLayer()
+            l.actions = ["path": NSNull(), "fillColor": NSNull()]
+            layer.insertSublayer(l, below: marks.layer)
+            audioGlow = l
+        }
+        // Under the ink and tinting the paper, like a highlighter, so the writing stays clear.
+        let dark = paper == .dark || showsDark
+        l.compositingFilter = dark ? nil : "multiplyBlendMode"
+        l.fillColor = UIColor(red: 1, green: 0.62, blue: 0.1, alpha: dark ? 0.35 : 0.42).cgColor
+        let z = max(zoom, 0.01)
+        let path = CGMutablePath()
+        for r in audioRects {
+            let box = r.insetBy(dx: -5, dy: -5)
+            path.addRoundedRect(in: CGRect(x: box.minX * z, y: box.minY * z, width: box.width * z, height: box.height * z),
+                                cornerWidth: min(6 * z, box.width * z / 2), cornerHeight: min(6 * z, box.height * z / 2))
+        }
+        l.frame = bounds
+        l.path = path
     }
 
     private func rebuildTemplate() {
@@ -283,7 +319,6 @@ enum PageLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// The scrolling stack of pages inside a notebook (down, across, or two at a time like a book).
 /// Ticks (at most a dozen times a second) when new page pictures are ready for the pages panel.
 @MainActor
 final class ThumbTicker: ObservableObject {
@@ -300,6 +335,7 @@ final class ThumbTicker: ObservableObject {
     }
 }
 
+/// The scrolling stack of pages inside a notebook (down, across, or two at a time like a book).
 final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate {
     private let scrollView = UIScrollView()
     private let contentView = UIView()
@@ -375,6 +411,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         endCard.didMove(toParent: self)
         installPalmRejection()
         installFitTap()
+        installAudio()
         installOverlays()
         refreshMode()
     }
@@ -456,6 +493,80 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private let fitTapFilter = FitTapFilter()
 
     /// A single-finger double tap fits the whole page on screen; again, it fits the page's width.
+    // MARK: Recordings
+
+    private var audioSubs: Set<AnyCancellable> = []
+    private lazy var listenTap = UITapGestureRecognizer(target: self, action: #selector(listenTapped(_:)))
+    private let listenFilter = FitTapFilter()
+    private var lastUserScroll = Date.distantPast
+    private var glowing = false
+
+    private func installAudio() {
+        let audio = NotebookAudio.shared
+        // With a recording open in the player, a finger tap on writing plays what was said then.
+        listenTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        listenTap.cancelsTouchesInView = false
+        listenFilter.allow = { [weak self] _ in
+            guard let self else { return false }
+            return audio.hasPlayer && audio.notebookId == self.notebook.id
+        }
+        listenTap.delegate = listenFilter
+        scrollView.addGestureRecognizer(listenTap)
+
+        audio.clock.$time.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateAudioGlow(follow: false) }
+            .store(in: &audioSubs)
+        audio.$jumps.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateAudioGlow(follow: true) }
+            .store(in: &audioSubs)
+        audio.$playerId.receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateAudioGlow(follow: false) }
+            .store(in: &audioSubs)
+    }
+
+    override func strokeWritten(_ canvas: InkCanvasView, _ stroke: InkStroke) {
+        let audio = NotebookAudio.shared
+        guard audio.isRecording else { return }
+        let pv: PageView?
+        if let box = zoomBox, canvas === box.ink { pv = box.page } else { pv = pageViews.first { $0.ink === canvas } }
+        guard let pv else { return }
+        audio.noteStroke(notebookId: notebook.id, page: pv.pageId, rect: stroke.bounds)
+    }
+
+    /// Lights up what was written in the moment being played, and turns to its page.
+    private func updateAudioGlow(follow forced: Bool) {
+        let audio = NotebookAudio.shared
+        guard audio.hasPlayer, audio.notebookId == notebook.id else {
+            if glowing {
+                glowing = false
+                for pv in pageViews { pv.showAudioGlow([]) }
+            }
+            return
+        }
+        glowing = true
+        let recent = audio.recentMarks()
+        var byPage: [UUID: [CGRect]] = [:]
+        for m in recent { byPage[m.page, default: []].append(m.rect) }
+        for pv in pageViews { pv.showAudioGlow(byPage[pv.pageId] ?? []) }
+        // The newest of them is first. Follow it to its page, unless you've just scrolled yourself.
+        guard let newest = recent.first, forced || (audio.isPlaying && Date().timeIntervalSince(lastUserScroll) > 4),
+              let i = pageViews.firstIndex(where: { $0.pageId == newest.page }) else { return }
+        let pv = pageViews[i]
+        let shown = pv.convert(pv.bounds, to: scrollView).intersection(scrollView.bounds)
+        if shown.height < min(pv.bounds.height, scrollView.bounds.height) * 0.3 { jump(to: i) }
+    }
+
+    @objc private func listenTapped(_ g: UITapGestureRecognizer) {
+        let audio = NotebookAudio.shared
+        for pv in pageViews where pv.isLoaded && pv.bounds.contains(g.location(in: pv)) {
+            if let m = audio.moment(at: g.location(in: pv.ink), page: pv.pageId) {
+                // A moment before the writing, so the sentence is heard from its start.
+                audio.play(m.rec, from: m.t - 2)
+            }
+            return
+        }
+    }
+
     private func installFitTap() {
         fitTap.numberOfTapsRequired = 2
         fitTap.numberOfTouchesRequired = 1
@@ -743,6 +854,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     func scrollViewDidScroll(_ sv: UIScrollView) {
         guard sv === scrollView else { return }
+        if sv.isTracking { lastUserScroll = Date() }
         // While the zoom is being settled the position is half-way changed: leave pages alone.
         if !isBaking { applyZoomToNearbyPages() }
         positionSelectionMenu()
@@ -1111,7 +1223,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     }
 
     func applyPaper(template: PageTemplate, paper: PaperColor) {
-        thumbs.removeAll()
+        clearThumbs()
         notebook.template = template
         notebook.paper = paper
         if var fresh = store.notebook(notebook.id) {
@@ -1127,7 +1239,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     /// Line spacing, the size of new pages (pages already made keep theirs) and dark imported pages.
     func applyPageOptions(spacing: Double, format: PageFormat, darkPages: Bool) {
-        thumbs.removeAll()
+        clearThumbs()
         notebook.lineSpacing = abs(spacing - 1) < 0.001 ? nil : spacing
         notebook.pageFormat = format == .standard ? nil : format
         notebook.darkPages = darkPages ? true : nil
@@ -1222,6 +1334,12 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private static let thumbQueue = DispatchQueue(label: "folio.thumbs", qos: .userInitiated)
     /// Ticks when new sidebar pictures are ready.
     let thumbTicker = ThumbTicker()
+
+    /// Every page looks different now (new paper or line spacing).
+    private func clearThumbs() {
+        for pv in pageViews { thumbGen[pv.pageId, default: 0] += 1 }
+        thumbCache.removeAllObjects()
+    }
 
     /// The page changed: its picture is kept on show until the new one is drawn.
     private func thumbStale(_ id: UUID) {

@@ -137,6 +137,8 @@ final class InkCanvasView: UIView {
     var onEnded: (() -> Void)?
     /// A finished change (a stroke, an erase, a lasso edit): before and after, for undo and saving.
     var onCommit: ((InkCanvasView, InkDrawing, InkDrawing) -> Void)?
+    /// A new stroke was written with a pen or highlighter (for linking writing to a recording).
+    var onStroke: ((InkCanvasView, InkStroke) -> Void)?
     /// The lasso selection appeared, moved or went away.
     var onSelectionChanged: ((InkCanvasView) -> Void)?
     /// The eraser passed over these points (ink coordinates) with this radius.
@@ -618,6 +620,7 @@ final class InkCanvasView: UIView {
         let keep = pen.style.isHighlighter ? 0.18 : 0.45
         DispatchQueue.main.asyncAfter(deadline: .now() + keep) { glow.removeFromSuperlayer() }
         onCommit?(self, before, drawing)
+        onStroke?(self, stroke)
     }
 
     // MARK: Hold to snap, straight highlights
