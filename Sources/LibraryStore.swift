@@ -361,25 +361,25 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Page objects & backgrounds
 
-    private func elementsURL(_ nb: UUID, _ page: UUID) -> URL {
+    nonisolated private func elementsURL(_ nb: UUID, _ page: UUID) -> URL {
         notebookDir(nb).appendingPathComponent(page.uuidString + ".elements.json")
     }
 
     /// An imported page's picture: HEIC since 1.10, JPEG before.
-    private func backgroundURL(_ nb: UUID, _ page: UUID, ext: String) -> URL {
+    nonisolated private func backgroundURL(_ nb: UUID, _ page: UUID, ext: String) -> URL {
         notebookDir(nb).appendingPathComponent(page.uuidString + ".bg." + ext)
     }
 
-    private func existingBackgroundURL(_ nb: UUID, _ page: UUID) -> URL? {
+    nonisolated private func existingBackgroundURL(_ nb: UUID, _ page: UUID) -> URL? {
         ["heic", "jpg"].map { backgroundURL(nb, page, ext: $0) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    private func pdfRefURL(_ nb: UUID, _ page: UUID) -> URL {
+    nonisolated private func pdfRefURL(_ nb: UUID, _ page: UUID) -> URL {
         notebookDir(nb).appendingPathComponent(page.uuidString + ".pdfpage")
     }
 
-    func loadElements(notebookId: UUID, pageId: UUID) -> [PageElement] {
+    nonisolated func loadElements(notebookId: UUID, pageId: UUID) -> [PageElement] {
         guard let data = try? Data(contentsOf: elementsURL(notebookId, pageId)),
               let list = try? JSONDecoder().decode([PageElement].self, from: data) else { return [] }
         return list
@@ -395,7 +395,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func loadBackground(notebookId: UUID, pageId: UUID) -> UIImage? {
+    nonisolated func loadBackground(notebookId: UUID, pageId: UUID) -> UIImage? {
         existingBackgroundURL(notebookId, pageId).flatMap { UIImage(contentsOfFile: $0.path) }
     }
 
@@ -429,20 +429,20 @@ final class LibraryStore: ObservableObject {
         return name
     }
 
-    func loadImageAsset(_ name: String, notebookId: UUID) -> UIImage? {
+    nonisolated func loadImageAsset(_ name: String, notebookId: UUID) -> UIImage? {
         UIImage(contentsOfFile: notebookDir(notebookId).appendingPathComponent(name).path)
     }
 
     // MARK: Imported PDFs
 
-    func loadPDF(notebookId: UUID, pageId: UUID) -> PDFBackground? {
+    nonisolated func loadPDF(notebookId: UUID, pageId: UUID) -> PDFBackground? {
         guard let ref = pdfRef(notebookId, pageId),
               let doc = PDFDocuments.open(pdfURL(notebookId, ref.file)),
               ref.index < doc.numberOfPages else { return nil }
         return PDFBackground(ref: ref, document: doc)
     }
 
-    private func pdfRef(_ nb: UUID, _ page: UUID) -> PDFPageRef? {
+    nonisolated private func pdfRef(_ nb: UUID, _ page: UUID) -> PDFPageRef? {
         guard let data = try? Data(contentsOf: pdfRefURL(nb, page)) else { return nil }
         return try? JSONDecoder().decode(PDFPageRef.self, from: data)
     }
@@ -543,7 +543,7 @@ final class LibraryStore: ObservableObject {
     /// PDFs that came with the app are read from inside the app ("bundle:" + path), not copied.
     static let bundlePrefix = "bundle:"
 
-    private func pdfURL(_ nb: UUID, _ file: String) -> URL {
+    nonisolated private func pdfURL(_ nb: UUID, _ file: String) -> URL {
         if file.hasPrefix(Self.bundlePrefix), let res = Bundle.main.resourceURL {
             return res.appendingPathComponent(String(file.dropFirst(Self.bundlePrefix.count)))
         }
@@ -587,6 +587,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func copyPageFiles(from srcNb: UUID, page srcPage: UUID, to dstNb: UUID, page dstPage: UUID) {
+        flushInk()
         let fm = FileManager.default
         try? fm.createDirectory(at: notebookDir(dstNb), withIntermediateDirectories: true)
         saveDrawing(loadDrawing(notebookId: srcNb, pageId: srcPage), notebookId: dstNb, pageId: dstPage)
@@ -617,44 +618,77 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Pages
 
-    private func notebookDir(_ id: UUID) -> URL {
+    nonisolated private func notebookDir(_ id: UUID) -> URL {
         root.appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
     private func removeNotebookFiles(_ id: UUID) {
+        flushInk()
         try? FileManager.default.removeItem(at: notebookDir(id))
     }
 
     /// Folio's own ink file for a page.
-    private func inkURL(_ notebookId: UUID, _ pageId: UUID) -> URL {
+    nonisolated private func inkURL(_ notebookId: UUID, _ pageId: UUID) -> URL {
         notebookDir(notebookId).appendingPathComponent(pageId.uuidString + ".ink")
     }
 
     /// Where Folio 1.0–1.5 kept a page's ink (a PencilKit drawing).
-    private func legacyDrawingURL(_ notebookId: UUID, _ pageId: UUID) -> URL {
+    nonisolated private func legacyDrawingURL(_ notebookId: UUID, _ pageId: UUID) -> URL {
         notebookDir(notebookId).appendingPathComponent(pageId.uuidString + ".drawing")
     }
 
     func loadDrawing(notebookId: UUID, pageId: UUID) -> InkDrawing {
-        if let data = try? Data(contentsOf: inkURL(notebookId, pageId)), let d = InkDrawing(data: data) {
+        // Written a moment ago and still on its way to the file.
+        if let pending = pendingInk[inkURL(notebookId, pageId)] { return pending.drawing }
+        return Self.readDrawing(inkURL(notebookId, pageId), legacy: legacyDrawingURL(notebookId, pageId))
+    }
+
+    /// A page's ink straight from its file (call `flushInk()` first). Safe off the main thread.
+    nonisolated func loadDrawingFromDisk(notebookId: UUID, pageId: UUID) -> InkDrawing {
+        Self.readDrawing(inkURL(notebookId, pageId), legacy: legacyDrawingURL(notebookId, pageId))
+    }
+
+    nonisolated private static func readDrawing(_ url: URL, legacy: URL) -> InkDrawing {
+        if let data = try? Data(contentsOf: url), let d = InkDrawing(data: data) {
             return d
         }
         // A page written before Folio had its own pens: convert it (it is saved in the
         // new format the next time the page changes).
-        if let data = try? Data(contentsOf: legacyDrawingURL(notebookId, pageId)),
+        if let data = try? Data(contentsOf: legacy),
            let old = try? PKDrawing(data: data) {
             return InkDrawing(pencilKit: old)
         }
         return InkDrawing()
     }
 
+    /// Saving ink happens off the main thread, so writing on a full page never stutters. Until
+    /// the file is written, the ink is kept here and `loadDrawing` hands it back.
+    nonisolated private static let inkQueue = DispatchQueue(label: "folio.ink.save", qos: .userInitiated)
+    private var pendingInk: [URL: (version: Int, drawing: InkDrawing)] = [:]
+    private var inkVersion = 0
+
     func saveDrawing(_ drawing: InkDrawing, notebookId: UUID, pageId: UUID) {
         let url = inkURL(notebookId, pageId)
-        let fm = FileManager.default
-        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if (try? drawing.dataRepresentation().write(to: url, options: .atomic)) != nil {
-            try? fm.removeItem(at: legacyDrawingURL(notebookId, pageId))
+        let legacy = legacyDrawingURL(notebookId, pageId)
+        inkVersion += 1
+        let v = inkVersion
+        pendingInk[url] = (v, drawing)
+        Self.inkQueue.async {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? drawing.dataRepresentation().write(to: url, options: .atomic)) != nil {
+                try? fm.removeItem(at: legacy)
+            }
+            Task { @MainActor [weak self] in
+                if self?.pendingInk[url]?.version == v { self?.pendingInk[url] = nil }
+            }
         }
+    }
+
+    /// Waits until every ink save has reached its file (before copying, deleting or backing up files).
+    func flushInk() {
+        Self.inkQueue.sync {}
+        pendingInk.removeAll()
     }
 
     /// A new page. Blank pages get the notebook's page size; imported pages (`formatted` false)
@@ -680,6 +714,7 @@ final class LibraryStore: ObservableObject {
         notebooks[i].bookmarks?.removeAll { $0 == pageId }
         notebooks[i].outline?.removeAll { $0.pageId == pageId }
         notebooks[i].modifiedAt = Date()
+        flushInk()
         let fm = FileManager.default
         try? fm.removeItem(at: inkURL(notebookId, pageId))
         try? fm.removeItem(at: legacyDrawingURL(notebookId, pageId))

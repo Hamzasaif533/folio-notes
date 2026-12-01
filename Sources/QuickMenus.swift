@@ -234,6 +234,8 @@ struct PageSidebar: View {
     let count: Int
     let current: Int
     let thumbnail: (Int) -> UIImage?
+    /// Ticks when pictures drawn in the background are ready.
+    @ObservedObject var thumbs: ThumbTicker
     let bookmarked: (Int) -> Bool
     let outlineTitle: (Int) -> String?
     let hasPhotos: (Int) -> Bool

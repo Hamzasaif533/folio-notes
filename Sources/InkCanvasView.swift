@@ -32,7 +32,7 @@ final class HighlightTileView: UIView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func update(strokes all: [InkStroke], hidden h: Set<UUID>, dark d: Bool) {
+    func update(strokes all: [InkStroke], hidden h: Set<UUID>, dark d: Bool, multiply m: Bool) {
         let marks = all.filter { $0.style.isHighlighter }
         lock.lock()
         strokes = marks
@@ -41,11 +41,10 @@ final class HighlightTileView: UIView {
         dark = d
         lock.unlock()
         isHidden = marks.isEmpty
-        // On a dark page multiply would hide the highlight, so it is drawn normally there.
-        if darkChanged {
-            layer.compositingFilter = d ? nil : "multiplyBlendMode"
-            setNeedsDisplay()
-        }
+        // On dark paper multiply would hide the highlight, so it is drawn normally there.
+        let filter: String? = m ? "multiplyBlendMode" : nil
+        if (layer.compositingFilter as? String) != filter { layer.compositingFilter = filter }
+        if darkChanged { setNeedsDisplay() }
     }
 
     override func draw(_ rect: CGRect) {
@@ -87,6 +86,14 @@ final class InkCanvasView: UIView {
         }
     }
 
+    /// Puts the highlights exactly under the ink (after the ink was moved or zoomed).
+    func syncHighlights() {
+        guard let h = highlights else { return }
+        h.bounds = bounds
+        h.transform = transform
+        h.center = center
+    }
+
     // Every redraw of the ink is a redraw of its highlights too.
     override func setNeedsDisplay() {
         super.setNeedsDisplay()
@@ -109,6 +116,15 @@ final class InkCanvasView: UIView {
             setNeedsDisplay()
         }
     }
+
+    /// The paper itself is dark (Dark paper): ink keeps its colours, but highlights can't be
+    /// blended to tint the paper (that would hide them), so they're drawn normally.
+    var darkSurface = false {
+        didSet { if darkSurface != oldValue { publish() } }
+    }
+
+    /// Highlights tint the paper (multiply) only on light paper.
+    private var multipliesHighlights: Bool { !darkPaper && !darkSurface }
 
     var tool: InkTool = .none {
         didSet { if tool != oldValue { clearSelection(); eraserRing.isHidden = true; loopCandidate = nil } }
@@ -231,7 +247,7 @@ final class InkCanvasView: UIView {
         renderStrokes = drawing.strokes
         renderHidden = selection?.ids ?? []
         renderLock.unlock()
-        highlights?.update(strokes: drawing.strokes, hidden: selection?.ids ?? [], dark: darkPaper)
+        highlights?.update(strokes: drawing.strokes, hidden: selection?.ids ?? [], dark: darkPaper, multiply: multipliesHighlights)
     }
 
     private func invalidate(_ r: CGRect) {
@@ -538,7 +554,7 @@ final class InkCanvasView: UIView {
             l.opacity = Float(c.alpha)
         }
         // A highlight being drawn tints what is under it without greying the text.
-        l.compositingFilter = pen.style.isHighlighter && !darkPaper ? "multiplyBlendMode" : nil
+        l.compositingFilter = pen.style.isHighlighter && multipliesHighlights ? "multiplyBlendMode" : nil
     }
 
     private func updateLive(pen: InkPen, predicted: [UITouch]) {

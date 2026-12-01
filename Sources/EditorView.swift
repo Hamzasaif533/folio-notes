@@ -230,6 +230,10 @@ struct EditorView: View {
     @State private var pendingDeleteIndex: Int?
     @State private var showSplitPicker = false
     @State private var showAddSpace = false
+    /// Pages done and pages in all, while a PDF is being made.
+    @State private var exportProgress: (Int, Int)?
+    /// The page as it looks, drawn once when Add Space opens.
+    @State private var addSpaceImage: UIImage?
     @State private var toast: String?
     @State private var toastTask: Task<Void, Never>?
     @State private var showPageBadge = false
@@ -322,7 +326,7 @@ struct EditorView: View {
                 }
 
                 if showAddSpace, let pages = controller.pages {
-                    AddSpaceView(pageImage: pages.thumbnail(of: controller.pageIndex, width: 700),
+                    AddSpaceView(pageImage: addSpaceImage,
                                  pageSize: pages.currentPageSize,
                                  canApplyToAll: controller.pageCount > 1,
                                  onCancel: { showAddSpace = false },
@@ -334,6 +338,13 @@ struct EditorView: View {
                                  })
                         .transition(.opacity)
                         .zIndex(20)
+                }
+
+                if let p = exportProgress {
+                    Color.black.opacity(0.12).ignoresSafeArea().zIndex(29)
+                    exportOverlay(done: p.0, total: p.1)
+                        .transition(.opacity)
+                        .zIndex(30)
                 }
 
                 if let toast {
@@ -496,6 +507,12 @@ struct EditorView: View {
             }
         }
         .onAppear(perform: runDemoHooks)
+    }
+
+    private func openAddSpace() {
+        guard let pages = controller.pages else { return }
+        addSpaceImage = pages.pageImage(controller.pageIndex, width: 1400)
+        showAddSpace = true
     }
 
     private var toastTop: CGFloat {
@@ -1291,6 +1308,7 @@ struct EditorView: View {
                             template: nb.template, paper: nb.paper,
                             count: controller.pageCount, current: controller.pageIndex,
                             thumbnail: { i in controller.pages?.thumbnail(of: i, width: 120) },
+                            thumbs: controller.pages?.thumbTicker ?? ThumbTicker(),
                             bookmarked: { i in ids.indices.contains(i) && nb.isBookmarked(ids[i]) },
                             outlineTitle: { i in ids.indices.contains(i) ? nb.outlineTitle(ids[i]) : nil },
                             hasPhotos: { i in controller.pages?.pageHasPhotos(i) ?? false },
@@ -1465,7 +1483,7 @@ struct EditorView: View {
         case .splitScreen:
             closeMenus { startSplit() }
         case .addSpace:
-            closeMenus { if controller.pages != nil { showAddSpace = true } }
+            closeMenus { openAddSpace() }
         case .readOnly:
             closeMenus()
             readOnly.toggle()
@@ -1551,35 +1569,50 @@ struct EditorView: View {
 
     private func exportPDF() {
         let nb = currentNotebook
-        let nbId = nb.id
-        let lib = store
         if let board = controller.board {
             let (drawing, elements, rect) = board.drawingForExport()
             if let url = PDFExporter.exportCanvas(title: nb.title, paper: nb.paper, drawing: drawing, elements: elements,
                                                   rect: rect, imageLoader: board.imageLoader) {
                 shareItem = ShareItem(url: url)
             }
-        } else if let pages = controller.pages,
-                  let url = PDFExporter.export(title: nb.title, template: nb.template, paper: nb.paper,
-                                               pages: pages.pageContents(),
-                                               imageLoader: { lib.loadImageAsset($0, notebookId: nbId) }) {
-            shareItem = ShareItem(url: url)
+        } else if let pages = controller.pages {
+            runExport { pages.exportPDF(title: nb.title, progress: $0, done: $1) }
         }
+    }
+
+    /// Shows the export's progress and opens the share sheet when the PDF is ready.
+    private func runExport(_ start: (@escaping (Int, Int) -> Void, @escaping (URL?) -> Void) -> Void) {
+        guard exportProgress == nil else { return }
+        exportProgress = (0, 1)
+        start({ done, total in exportProgress = (done, total) },
+              { url in
+                  exportProgress = nil
+                  if let url { shareItem = ShareItem(url: url) } else { showToast("Couldn't make the PDF") }
+              })
+    }
+
+    private func exportOverlay(done: Int, total: Int) -> some View {
+        VStack(spacing: 12) {
+            Text("Making the PDF…").font(.headline)
+            ProgressView(value: Double(done), total: Double(max(total, 1)))
+                .frame(width: 220)
+            Text("Page \(min(done + 1, total)) of \(total)")
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.regularMaterial))
+        .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
     }
 
     /// Some of the pages as a PDF (a selection or a range from the page sidebar).
     private func exportPDF(pages list: [Int]) {
         let nb = currentNotebook
-        let nbId = nb.id
-        let lib = store
         guard let pages = controller.pages, !list.isEmpty else { return }
         let sorted = list.sorted()
         let range = sorted.count == 1 ? "p\(sorted[0] + 1)" : "p\(sorted[0] + 1)-\(sorted[sorted.count - 1] + 1)"
-        if let url = PDFExporter.export(title: "\(nb.title) \(range)", template: nb.template, paper: nb.paper,
-                                        pages: pages.pageContents(sorted),
-                                        imageLoader: { lib.loadImageAsset($0, notebookId: nbId) }) {
-            shareItem = ShareItem(url: url)
-        }
+        runExport { pages.exportPDF(title: "\(nb.title) \(range)", indices: sorted, progress: $0, done: $1) }
     }
 
     private func sharePNG() {
@@ -1632,7 +1665,7 @@ struct EditorView: View {
         if DemoMode.showMore { after(1.2) { showMore = true } }
         if DemoMode.customize { after(1.2) { showCustomize = true } }
         if DemoMode.zoomBox { after(1.2) { perform(.zoomBox) } }
-        if DemoMode.addSpace { after(1.2) { showAddSpace = true } }
+        if DemoMode.addSpace { after(1.2) { openAddSpace() } }
     }
 }
 

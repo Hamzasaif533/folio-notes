@@ -31,7 +31,7 @@ final class PageView: UIView {
     private(set) var hasImport: Bool
 
     var template: PageTemplate { didSet { rebuildTemplate() } }
-    var paper: PaperColor { didSet { rebuildTemplate() } }
+    var paper: PaperColor { didSet { rebuildTemplate(); ink.darkSurface = paper == .dark } }
     /// Line spacing of the template (1 = normal).
     var spacing: CGFloat = 1 { didSet { if spacing != oldValue { rebuildTemplate() } } }
     private(set) var background: UIImage? {
@@ -126,6 +126,7 @@ final class PageView: UIView {
         under = ElementsLayer(model: model, overInk: false)
         over = ElementsLayer(model: model, overInk: true)
         super.init(frame: .zero)
+        ink.darkSurface = paper == .dark
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.13
         layer.shadowRadius = 6
@@ -283,6 +284,22 @@ enum PageLayout: String, CaseIterable, Identifiable {
 }
 
 /// The scrolling stack of pages inside a notebook (down, across, or two at a time like a book).
+/// Ticks (at most a dozen times a second) when new page pictures are ready for the pages panel.
+@MainActor
+final class ThumbTicker: ObservableObject {
+    @Published private(set) var tick = 0
+    private var pending = false
+
+    func bump() {
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            self?.pending = false
+            self?.tick &+= 1
+        }
+    }
+}
+
 final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate {
     private let scrollView = UIScrollView()
     private let contentView = UIView()
@@ -387,7 +404,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         pv.model.onSave = { [weak self, weak pv] items in
             // A page that isn't loaded has nothing new to save.
             guard let self, let pv, pv.isLoaded else { return }
-            self.thumbs[id] = nil
+            self.thumbStale(id)
             self.store.saveElements(items, notebookId: nbId, pageId: id)
             self.store.touch(nbId)
         }
@@ -839,7 +856,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     }
 
     private func scheduleSave(_ pv: PageView) {
-        thumbs[pv.pageId] = nil
+        thumbStale(pv.pageId)
         dirty.insert(pv.pageId)
         saveTasks[pv.pageId]?.cancel()
         let pid = pv.pageId
@@ -1068,7 +1085,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             saveTasks[pv.pageId]?.cancel()
             dirty.remove(pv.pageId)
             pv.removeFromSuperview()
-            thumbs[pv.pageId] = nil
+            thumbStale(pv.pageId)
             pageViews[i] = makePage(pv.pageId)
         }
         // Earlier undo steps belong to the pages as they were; this change can be undone.
@@ -1128,6 +1145,40 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     // MARK: Export & thumbnails
 
+    /// Exports pages (all of them when `indices` is nil) as a PDF without holding up the screen.
+    func exportPDF(title: String, indices: [Int]? = nil, progress: @escaping (Int, Int) -> Void,
+                   done: @escaping (URL?) -> Void) {
+        saveAll()
+        store.flushInk()
+        let list = (indices.map { Set($0).sorted() } ?? Array(pageViews.indices)).filter { pageViews.indices.contains($0) }
+        guard !list.isEmpty else { done(nil); return }
+        // Pages on screen are taken as they are; the rest are read from their files, one by one.
+        enum Source { case ready(PageContent), file(UUID, PageExtent) }
+        let sources: [Source] = list.map { i in
+            let pv = pageViews[i]
+            return pv.isLoaded ? .ready(pv.content) : .file(pv.pageId, pv.extent)
+        }
+        let store = self.store, nbId = notebook.id, spacing = notebook.spacing
+        let total = sources.count
+        PDFExporter.exportInBackground(
+            title: title, template: notebook.template, paper: notebook.paper, count: total,
+            page: { i in
+                switch sources[i] {
+                case .ready(let c): return c
+                case .file(let id, let extent):
+                    return PageContent(drawing: store.loadDrawingFromDisk(notebookId: nbId, pageId: id),
+                                       elements: store.loadElements(notebookId: nbId, pageId: id),
+                                       background: store.loadBackground(notebookId: nbId, pageId: id),
+                                       extent: extent,
+                                       pdf: store.loadPDF(notebookId: nbId, pageId: id),
+                                       spacing: spacing)
+                }
+            },
+            imageLoader: imageLoader,
+            progress: { n in progress(n, total) },
+            done: done)
+    }
+
     func pageContents() -> [PageContent] {
         saveAll()
         return pageViews.indices.map(content(at:))
@@ -1152,17 +1203,59 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
                                   width: width, imageLoader: imageLoader)
     }
 
-    /// Sidebar pictures of the pages, kept until a page changes (drawing them every time
-    /// the sidebar updated is what made dragging pages slow).
-    private var thumbs: [UUID: UIImage] = [:]
+    /// Sidebar pictures of the pages. Only the recent ones are kept (iOS also empties the cache
+    /// when memory runs low), and they're drawn off the main thread, so a long notebook neither
+    /// fills memory nor stutters while the pages panel scrolls.
+    private final class Thumb {
+        let image: UIImage
+        var stale = false
+        init(_ image: UIImage) { self.image = image }
+    }
+    private let thumbCache: NSCache<NSUUID, Thumb> = {
+        let c = NSCache<NSUUID, Thumb>()
+        c.totalCostLimit = 48 * 1024 * 1024
+        return c
+    }()
+    private var thumbJobs: Set<UUID> = []
+    /// Bumped when a page changes, so a picture drawn from the page as it was is known to be old.
+    private var thumbGen: [UUID: Int] = [:]
+    private static let thumbQueue = DispatchQueue(label: "folio.thumbs", qos: .userInitiated)
+    /// Ticks when new sidebar pictures are ready.
+    let thumbTicker = ThumbTicker()
 
+    /// The page changed: its picture is kept on show until the new one is drawn.
+    private func thumbStale(_ id: UUID) {
+        thumbCache.object(forKey: id as NSUUID)?.stale = true
+        thumbGen[id, default: 0] += 1
+    }
+
+    /// The sidebar picture of a page, or nil while it's being drawn (the ticker ticks when it's ready).
     func thumbnail(of index: Int, width: CGFloat) -> UIImage? {
         guard pageViews.indices.contains(index) else { return nil }
         let id = pageViews[index].pageId
-        if let t = thumbs[id], abs(t.size.width - width * 2) < 1 { return t }
-        let img = pageImage(index, width: width * 2)
-        thumbs[id] = img
-        return img
+        let px = width * 2
+        let hit = thumbCache.object(forKey: id as NSUUID)
+        if let hit, !hit.stale, abs(hit.image.size.width - px) < 1 { return hit.image }
+        if !thumbJobs.contains(id) {
+            thumbJobs.insert(id)
+            let gen = thumbGen[id, default: 0]
+            let content = content(at: index)
+            let template = notebook.template, paper = notebook.paper
+            let loader = imageLoader
+            Self.thumbQueue.async { [weak self] in
+                let img = PageRenderer.image(content, template: template, paper: paper, width: px, imageLoader: loader)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.thumbJobs.remove(id)
+                    let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+                    let thumb = Thumb(img)
+                    thumb.stale = self.thumbGen[id, default: 0] != gen
+                    self.thumbCache.setObject(thumb, forKey: id as NSUUID, cost: cost)
+                    self.thumbTicker.bump()
+                }
+            }
+        }
+        return hit?.image
     }
 
     /// Text typed on each page (text boxes and stickies), for search.
@@ -1242,6 +1335,8 @@ final class ZoomBox: NSObject {
     /// It also clips the ink to the writing area.
     private let paperClip = UIView()
     private let paperImage = UIImageView()
+    /// Highlights in the box, under its ink, so text under them stays dark there too.
+    private let marks = HighlightTileView()
     let frameView = UIView()
     /// Finger handle for moving the box (the box itself lets the pencil write through).
     let grip = UIView()
@@ -1270,6 +1365,9 @@ final class ZoomBox: NSObject {
         paperImage.image = page.importedPaper(scale: 2.5) ?? Self.templateImage(page)
         paperImage.contentMode = .scaleToFill
         paperClip.addSubview(paperImage)
+        paperClip.addSubview(marks)
+        ink.darkSurface = page.ink.darkSurface || page.ink.darkPaper
+        ink.highlights = marks
         ink.setDrawing(page.ink.drawing)
         strokeCount = page.ink.drawing.strokes.count
         paperClip.addSubview(ink)
@@ -1334,6 +1432,7 @@ final class ZoomBox: NSObject {
         ink.setSize(ps)
         ink.transform = CGAffineTransform(scaleX: zoom, y: zoom)
         ink.center = CGPoint(x: (ps.width / 2 - region.minX) * zoom, y: (ps.height / 2 - region.minY) * zoom)
+        ink.syncHighlights()
         ink.zoomChanged()
         owner.positionSelectionMenu()
         paperImage.frame = CGRect(x: -region.minX * zoom, y: -region.minY * zoom, width: ps.width * zoom, height: ps.height * zoom)

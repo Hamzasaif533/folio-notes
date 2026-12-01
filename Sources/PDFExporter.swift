@@ -26,6 +26,37 @@ enum PDFExporter {
         }
     }
 
+    /// Writes the pages one at a time off the main thread: each page is read, drawn and let go
+    /// before the next, so a long notebook doesn't freeze the screen or fill memory.
+    /// `progress` and `done` are called on the main thread.
+    static func exportInBackground(title: String, template: PageTemplate, paper: PaperColor, count: Int,
+                                   page: @escaping (Int) -> PageContent,
+                                   imageLoader: @escaping (String) -> UIImage?,
+                                   progress: @escaping (Int) -> Void,
+                                   done: @escaping (URL?) -> Void) {
+        let url = fileURL(title, fallback: "Notebook", ext: "pdf")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let rect = CGRect(origin: .zero, size: TemplateRenderer.pageSize)
+            let renderer = UIGraphicsPDFRenderer(bounds: rect)
+            var ok = true
+            do {
+                try renderer.writePDF(to: url) { ctx in
+                    for i in 0..<count {
+                        autoreleasepool {
+                            let content = page(i)
+                            ctx.beginPage(withBounds: CGRect(origin: .zero, size: content.extent.size), pageInfo: [:])
+                            PageRenderer.draw(content, template: template, paper: paper, in: ctx.cgContext, imageLoader: imageLoader)
+                        }
+                        DispatchQueue.main.async { progress(i + 1) }
+                    }
+                }
+            } catch {
+                ok = false
+            }
+            DispatchQueue.main.async { done(ok ? url : nil) }
+        }
+    }
+
     /// One page as a PNG file, for sharing.
     static func exportPNG(title: String, image: UIImage) -> URL? {
         let url = fileURL(title, fallback: "Page", ext: "png")

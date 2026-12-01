@@ -33,6 +33,8 @@ struct FolioApp: App {
                         ImportInbox.shared.scan()
                         AutoBackup.runIfDue(store: store)
                     }
+                    // Make sure the last ink saves have reached their files before iOS may close the app.
+                    if phase == .background { store.flushInk() }
                 }
         }
     }

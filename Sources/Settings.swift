@@ -104,6 +104,8 @@ enum AutoBackup {
         let f = frequency
         guard f != .off, folder != nil else { return }
         if let last = lastBackup, Date().timeIntervalSince(last) < f.interval { return }
+        // Nothing written since the last backup: another full copy would only take up space.
+        if let last = lastBackup, let changed = store.notebooks.map(\.modifiedAt).max(), changed < last { return }
         backUp(store: store) { _ in }
     }
 
@@ -113,6 +115,7 @@ enum AutoBackup {
         guard !running else { done("A backup is already running."); return }
         guard let dest = folder else { done("Pick a backup folder first."); return }
         running = true
+        store.flushInk()
         let source = store.root
         DispatchQueue.global(qos: .utility).async {
             let error = copyLibrary(from: source, into: dest)
@@ -153,9 +156,11 @@ enum AutoBackup {
         return nil
     }
 
-    /// Replaces the library with a backup folder. The library as it was is kept in Caches first.
+    /// Replaces the library with a backup folder. The library as it was is kept first, in
+    /// Application Support (iOS never clears that on its own, unlike Caches).
     @MainActor
     static func restore(from backup: URL, store: LibraryStore, done: @escaping (String?) -> Void) {
+        store.flushInk()
         let root = store.root
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = backup.startAccessingSecurityScopedResource()
@@ -169,9 +174,13 @@ enum AutoBackup {
                     return
                 }
                 do {
-                    let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-                    let before = caches.appendingPathComponent("Folio before restore", isDirectory: true)
+                    let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    try fm.createDirectory(at: support, withIntermediateDirectories: true)
+                    let before = support.appendingPathComponent("Folio before restore", isDirectory: true)
                     if fm.fileExists(atPath: before.path) { try fm.removeItem(at: before) }
+                    // An older safety copy left in Caches by Folio 1.17 and before.
+                    let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                    try? fm.removeItem(at: caches.appendingPathComponent("Folio before restore", isDirectory: true))
                     try fm.moveItem(at: root, to: before)
                     do {
                         try fm.copyItem(at: src, to: root)

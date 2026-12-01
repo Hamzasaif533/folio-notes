@@ -97,6 +97,8 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
     private let scroller = UIScrollView()
     private var extent = CGSize(width: 20000, height: 20000)
     private lazy var ink = InkCanvasView(size: extent)
+    /// Highlights sit under the ink, so writing under them stays dark.
+    private let marks = HighlightTileView()
     private let background = InfiniteBackgroundView()
     private var didPlace = false
     private var saveTask: Task<Void, Never>?
@@ -135,6 +137,9 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
             extent = CGSize(width: max(extent.width, b.maxX + 6000), height: max(extent.height, b.maxY + 6000))
         }
         ink.setSize(extent)
+        scroller.addSubview(marks)
+        ink.darkSurface = notebook.paper == .dark
+        ink.highlights = marks
         ink.setDrawing(drawing)
         wireInk(ink)
         scroller.addSubview(ink)
@@ -188,12 +193,16 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
         ink.setSize(extent)
         ink.transform = CGAffineTransform(scaleX: z, y: z)
         ink.center = CGPoint(x: extent.width * z / 2, y: extent.height * z / 2)
+        ink.syncHighlights()
         scroller.contentSize = CGSize(width: extent.width * z, height: extent.height * z)
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { ink }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { viewportChanged() }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { viewportChanged() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        ink.syncHighlights()
+        viewportChanged()
+    }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         ink.zoomChanged()
         positionSelectionMenu()
@@ -287,6 +296,7 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
             store.updateNotebook(fresh)
         }
         view.backgroundColor = paper.uiColor
+        ink.darkSurface = paper == .dark
         background.template = template
         background.paper = paper
     }
