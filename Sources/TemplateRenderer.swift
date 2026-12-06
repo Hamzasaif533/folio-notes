@@ -224,7 +224,7 @@ enum TemplateRenderer {
                     let idx = offset + day - 1
                     let cx = r.minX + 8 + cell * (CGFloat(idx % 7) + 0.5)
                     let cy = r.minY + 44 + rowH * (CGFloat(idx / 7) + 0.72)
-                    label("\(day)", x: cx, baseline: cy, size: 8, center: true, color: paper.labelColor.withAlphaComponent(0.85))
+                    label("\(day)", x: cx, baseline: cy, size: 8, color: paper.labelColor.withAlphaComponent(0.85), center: true)
                 }
             }
         case .todo:

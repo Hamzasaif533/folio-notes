@@ -918,7 +918,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         index = min(max(index, 0), pageViews.count - 1)
         // Past the last page lies the New Page card.
         if here == pageViews.count - 1, index == here, velocity > 0.2 {
-            target.pointee.y = clamped(CGPoint(x: 0, y: .greatestFiniteMagnitude)).y
+            target.pointee.y = clamped(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y
             return
         }
         target.pointee.y = clamped(CGPoint(x: target.pointee.x, y: centred(index))).y
