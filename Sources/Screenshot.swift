@@ -111,11 +111,20 @@ struct ScreenshotPanel: View {
     @State private var sharing = false
 
     var body: some View {
+        ScrollView {
+            panel
+        }
+        .sheet(isPresented: $sharing) {
+            ActivityView(items: [image])
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 16) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 340)
+                .frame(maxWidth: .infinity, maxHeight: 460)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.12)))
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
@@ -135,9 +144,6 @@ struct ScreenshotPanel: View {
             }
         }
         .padding(18)
-        .sheet(isPresented: $sharing) {
-            ActivityView(items: [image])
-        }
     }
 
     private func action(_ symbol: String, _ title: String, _ run: @escaping () -> Void) -> some View {

@@ -27,25 +27,9 @@ shot() {
 }
 
 shot "01-library"
-SHOT_WAIT=10 shot "02-review-list" -FolioReviewList
 SHOT_WAIT=10 shot "03-review-panel" -FolioOpenFirst -FolioReview
 SHOT_WAIT=10 shot "04-review-start" -FolioOpenTitle "Sketchbook" -FolioReview
-for t in "T Engineering" "T Blueprint" "T Drawing Sheet" "T Isometric" "T Weekly" "T Term" "T Todo" "T Music" "T Cornell" "T Dark Weekly"; do
-  n=$(echo "$t" | tr ' ' '-' | tr 'A-Z' 'a-z')
-  SHOT_WAIT=9 shot "05-$n" -FolioOpenTitle "$t"
-done
-SHOT_WAIT=10 shot "06-snap-pages" -FolioOpenFirst -FolioSnap
-SHOT_WAIT=10 shot "07-import-sheet" -FolioImportSheet
-SHOT_WAIT=8 shot "08-lasso-menu" -FolioOpenFirst -FolioLassoMenu
-SHOT_WAIT=8 shot "09-screenshot-mode" -FolioOpenFirst -FolioShotMode
+SHOT_WAIT=14 shot "09-screenshot-mode" -FolioOpenFirst -FolioShotMode
 SHOT_WAIT=10 shot "10-screenshot-panel" -FolioOpenFirst -FolioShot
 SHOT_WAIT=10 shot "11-screenshot-pdf" -FolioPDFTest -FolioShot
-SHOT_WAIT=8 shot "12-more-menu" -FolioOpenFirst -FolioShowMore
-shot "13-settings" -FolioSettings
-shot "14-paper-sheet" -FolioFeatures -FolioPaper
-SHOT_WAIT=25 shot "15-browser" -FolioOpenFirst -FolioBrowser
-shot "16-pdf-test" -FolioPDFTest
-xcrun simctl ui "$DEVICE" appearance dark
-SHOT_WAIT=10 shot "17-review-list-dark" -FolioReviewList
-SHOT_WAIT=10 shot "18-review-panel-dark" -FolioOpenFirst -FolioReview
 ls -la shots

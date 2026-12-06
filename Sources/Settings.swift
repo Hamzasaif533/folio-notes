@@ -555,6 +555,7 @@ private struct WhatsNewView: View {
         ("tray.and.arrow.down", "Adding files asks where they go: rename them, pick a folder, make one notebook from several files, or add them to a notebook you already have."),
         ("camera.viewfinder", "Lasso Screenshot: tap the lasso again, drag over part of the page, then copy, save, share or add the picture."),
         ("safari", "The floating browser moves and resizes smoothly."),
+        ("rectangle.portrait", "1.19.1: the Review and Screenshot panels open full size, so nothing is cut off."),
     ]
     private let previous: [(String, String)] = [
         ("mic", "Record with your notes: the writing you made lights up as it plays, and tapping your writing plays what was said then."),

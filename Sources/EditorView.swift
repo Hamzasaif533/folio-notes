@@ -402,7 +402,6 @@ struct EditorView: View {
                 screenshot = nil
                 if let message { showToast(message) }
             })
-            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showPaper) {
             PaperSheet(template: currentNotebook.template, paper: currentNotebook.paper,
@@ -422,7 +421,6 @@ struct EditorView: View {
                 }
             }
             .environmentObject(store)
-            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showCustomize) {
             CustomizeToolbarSheet(isCanvas: isCanvas)

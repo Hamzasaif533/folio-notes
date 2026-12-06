@@ -10,6 +10,13 @@ struct ReviewPanel: View {
     private var notebook: Notebook? { store.notebook(notebookId) }
 
     var body: some View {
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Image(systemName: "calendar.badge.clock")
