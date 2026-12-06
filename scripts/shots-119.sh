@@ -26,10 +26,6 @@ shot() {
   echo "saved $name"
 }
 
-shot "01-library"
-SHOT_WAIT=10 shot "03-review-panel" -FolioOpenFirst -FolioReview
-SHOT_WAIT=10 shot "04-review-start" -FolioOpenTitle "Sketchbook" -FolioReview
-SHOT_WAIT=14 shot "09-screenshot-mode" -FolioOpenFirst -FolioShotMode
-SHOT_WAIT=10 shot "10-screenshot-panel" -FolioOpenFirst -FolioShot
-SHOT_WAIT=10 shot "11-screenshot-pdf" -FolioPDFTest -FolioShot
+SHOT_WAIT=10 shot "06-snap-pages" -FolioOpenFirst -FolioSnap
+SHOT_WAIT=10 shot "12-more-menu-snap" -FolioOpenFirst -FolioSnap -FolioShowMore
 ls -la shots
