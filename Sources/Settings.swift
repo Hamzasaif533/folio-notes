@@ -241,7 +241,6 @@ struct LibrarySettingsView: View {
     @AppStorage("folio.pageLayout") private var pageLayout: PageLayout = PageLayout.saved
     @AppStorage("folio.resumePage") private var resumePage = true
     @AppStorage("folio.startFitPage") private var startFitPage = false
-    @AppStorage("folio.snapPages") private var snapPages = false
     @AppStorage("folio.defaultTemplate") private var defaultTemplate: PageTemplate = .ruled
     @AppStorage("folio.defaultPaper") private var defaultPaper: PaperColor = .white
     @AppStorage("folio.defaultSize") private var defaultSize: PageSize = .a4
@@ -416,18 +415,9 @@ struct LibrarySettingsView: View {
                 ForEach(PageLayout.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
             }
             Toggle("Open Where I Left Off", isOn: $resumePage)
-            Toggle(isOn: $snapPages) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Snap to Pages")
-                    Text("Scrolling settles on one whole page at a time.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if !snapPages {
-                Picker("Start Zoom", selection: $startFitPage) {
-                    Text("Fit Width").tag(false)
-                    Text("Fit Whole Page").tag(true)
-                }
+            Picker("Start Zoom", selection: $startFitPage) {
+                Text("Fit Width").tag(false)
+                Text("Fit Whole Page").tag(true)
             }
             Picker("New Notebook Paper", selection: $defaultTemplate) {
                 ForEach(PageTemplate.allCases) { Text($0.title).tag($0) }
@@ -551,11 +541,12 @@ private struct WhatsNewView: View {
     private let latest: [(String, String)] = [
         ("calendar.badge.clock", "Review: Folio tells you when to go over a notebook again (spaced repetition). Find it in a notebook's More menu, or the Review list in the library."),
         ("square.grid.3x3", "New templates: Engineering Grid, Drawing Sheet, Isometric, Weekly Planner, 2026–27 Planner, To-Do List and Music, plus Blueprint and Green paper."),
-        ("rectangle.split.1x2", "Snap to Pages (Settings): scrolling settles on one whole page at a time."),
+        ("rectangle.split.1x2", "Snap to Pages (in a notebook's ••• menu): scroll freely, and when it stops the nearest page settles in the middle of the screen."),
         ("tray.and.arrow.down", "Adding files asks where they go: rename them, pick a folder, make one notebook from several files, or add them to a notebook you already have."),
         ("camera.viewfinder", "Lasso Screenshot: tap the lasso again, drag over part of the page, then copy, save, share or add the picture."),
         ("safari", "The floating browser moves and resizes smoothly."),
         ("rectangle.portrait", "1.19.1: the Review and Screenshot panels open full size, so nothing is cut off."),
+        ("hand.draw", "1.19.2: Snap to Pages scrolls normally, even with a gentle push, then settles on a page. The switch moved to the ••• menu."),
     ]
     private let previous: [(String, String)] = [
         ("mic", "Record with your notes: the writing you made lights up as it plays, and tapping your writing plays what was said then."),

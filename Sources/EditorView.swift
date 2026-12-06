@@ -212,6 +212,7 @@ struct EditorView: View {
     @State private var showToolSettings = false
     @State private var screenshotMode = false
     @AppStorage("folio.lassoHints") private var lassoHints = 0
+    @AppStorage("folio.snapPages") private var snapPagesOn = false
     @State private var screenshot: ScreenshotImage?
     @State private var focusMode = false
     @State private var showPaper = false
@@ -509,6 +510,10 @@ struct EditorView: View {
         }
         .onChange(of: controller.eraseEnds) { _, _ in tools.leaveEraser() }
         .onChange(of: controller.lassoSwitches) { _, _ in tools.tool = .lasso }
+        .onChange(of: snapPagesOn) { _, on in
+            controller.pages?.snapChanged()
+            showToast(on ? "Snap to Pages on" : "Snap to Pages off")
+        }
         .sheet(isPresented: $showSplitPicker) {
             SplitPicker(current: notebook.id) { other in
                 showSplitPicker = false

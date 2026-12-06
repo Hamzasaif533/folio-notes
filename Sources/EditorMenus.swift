@@ -281,6 +281,7 @@ struct MoreMenu: View {
     let onAction: (EditorAction) -> Void
 
     @State private var shareOpen = false
+    @AppStorage("folio.snapPages") private var snapPages = false
 
     var body: some View {
         ScrollView {
@@ -335,6 +336,11 @@ struct MoreMenu: View {
                         settingRow(icon: "rectangle.split.2x1", title: "View Mode") {
                             Picker("View Mode", selection: $layout) {
                                 ForEach(PageLayout.allCases) { l in Text(l.title).tag(l) }
+                            }
+                        }
+                        if layout == .vertical {
+                            MenuRow(icon: "rectangle.split.1x2", title: "Snap to Pages", on: snapPages) {
+                                withAnimation(.easeOut(duration: 0.15)) { snapPages.toggle() }
                             }
                         }
                     }

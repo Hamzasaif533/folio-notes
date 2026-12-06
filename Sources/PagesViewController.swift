@@ -644,8 +644,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         isBaking = true
         scrollView.zoomScale = 1
         isBaking = false
-        // Snapping settles quickly, like turning a page.
-        scrollView.decelerationRate = snapPages && !horizontal ? .fast : .normal
+        scrollView.decelerationRate = .normal
         layoutPages()
         scrollTo(page: anchor, animated: false)
         reportPage(force: true)
@@ -682,8 +681,18 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     /// Down (default), across, or two pages at a time.
     func setLayout(_ l: PageLayout) {
         guard l != layout else { return }
-        let page = currentPage
         layout = l
+        relayout()
+    }
+
+    /// Snap to Pages was switched on or off (from the More menu): fit the page again.
+    func snapChanged() {
+        guard !horizontal else { return }
+        relayout()
+    }
+
+    private func relayout() {
+        let page = currentPage
         let on = horizontal
         scrollView.alwaysBounceVertical = !on
         scrollView.alwaysBounceHorizontal = on
@@ -880,7 +889,9 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     func scrollViewWillEndDragging(_ sv: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset target: UnsafeMutablePointer<CGPoint>) {
         if sv === scrollView, !horizontal, snapPages, atFit, !pageOffsets.isEmpty {
-            snapDown(velocity: velocity.y, target: target)
+            // Scrolls on freely; the page is settled once it stops (see settleSnap).
+            let moved = sv.contentOffset.y - snapDragStart
+            snapDirection = velocity.y != 0 ? (velocity.y > 0 ? 1 : -1) : (abs(moved) > 2 ? (moved > 0 ? 1 : -1) : 0)
             return
         }
         guard sv === scrollView, horizontal, abs(docZoom * sv.zoomScale - fitZoom) < 0.01 else { return }
@@ -902,26 +913,53 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         target.pointee.x = clamped(CGPoint(x: pageOffsets[index] * docZoom - sv.contentInset.left, y: 0)).x
     }
 
-    /// Snap to Pages, going down: land with one whole page in the middle of the screen. A flick
-    /// turns one page; a slow drag settles on the nearest page.
-    private func snapDown(velocity: CGFloat, target: UnsafeMutablePointer<CGPoint>) {
+    /// Snap to Pages, going down: the page scrolls like normal, and once it comes to rest the
+    /// nearest page slides to the middle of the screen. Leaning the way you scrolled, so even a
+    /// gentle push of a fifth of a page moves on to the next one.
+    private var snapDragStart: CGFloat = 0
+    private var snapDirection: CGFloat = 0
+
+    func scrollViewWillBeginDragging(_ sv: UIScrollView) {
+        guard sv === scrollView else { return }
+        snapDragStart = sv.contentOffset.y
+        snapDirection = 0
+    }
+
+    func scrollViewDidEndDragging(_ sv: UIScrollView, willDecelerate decelerate: Bool) {
+        if sv === scrollView, !decelerate { settleSnap() }
+    }
+
+    func scrollViewDidEndDecelerating(_ sv: UIScrollView) {
+        if sv === scrollView { settleSnap() }
+    }
+
+    private func settleSnap() {
+        guard !horizontal, snapPages, atFit, !pageViews.isEmpty, !pageOffsets.isEmpty,
+              !scrollView.isTracking, !scrollView.isZooming else { return }
         let z = docZoom
         let h = scrollView.bounds.height
         func centred(_ i: Int) -> CGFloat {
-            let ph = pageViews[i].unitSize.height * z
-            return pageOffsets[i] * z + ph / 2 - h / 2
+            pageOffsets[i] * z + pageViews[i].unitSize.height * z / 2 - h / 2
         }
-        let here = min(max(currentPage, 0), pageViews.count - 1)
-        let landing = target.pointee.y
-        var index = pageViews.indices.min { abs(centred($0) - landing) < abs(centred($1) - landing) } ?? here
-        if velocity > 0.2 { index = min(max(index, here), here + 1) } else if velocity < -0.2 { index = max(min(index, here), here - 1) }
-        index = min(max(index, 0), pageViews.count - 1)
-        // Past the last page lies the New Page card.
-        if here == pageViews.count - 1, index == here, velocity > 0.2 {
-            target.pointee.y = clamped(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y
-            return
+        let y = scrollView.contentOffset.y
+        let stops = pageViews.indices.map(centred)
+        // Past the last page lies the New Page card (the very end of the scroll).
+        let end = clamped(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y
+        var points = stops
+        if end > stops[stops.count - 1] + 40 { points.append(end) }
+        let lean: CGFloat = snapDirection > 0 ? 0.2 : (snapDirection < 0 ? 0.8 : 0.5)
+        var goal = points[0]
+        if y >= points[points.count - 1] {
+            goal = points[points.count - 1]
+        } else if y > points[0] {
+            let k = (points.firstIndex { $0 > y } ?? 1) - 1
+            let a = points[k], b = points[k + 1]
+            goal = (y - a) / max(b - a, 1) > lean ? b : a
         }
-        target.pointee.y = clamped(CGPoint(x: target.pointee.x, y: centred(index))).y
+        let target = clamped(CGPoint(x: scrollView.contentOffset.x, y: goal))
+        guard abs(target.y - y) > 0.5 else { return }
+        snapDirection = 0
+        scrollView.setContentOffset(target, animated: true)
     }
 
     private func reportPage(force: Bool) {
