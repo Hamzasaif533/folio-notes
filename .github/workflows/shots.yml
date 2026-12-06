@@ -2,6 +2,10 @@ name: Screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      script:
+        description: Screenshot script in scripts/
+        default: pen-shots.sh
   push:
     branches: ["v*-build"]
 
@@ -34,7 +38,7 @@ jobs:
 
       - name: Take simulator screenshots
         timeout-minutes: 20
-        run: bash scripts/pen-shots.sh
+        run: bash scripts/${{ github.event.inputs.script || 'pen-shots.sh' }}
 
       - uses: actions/upload-artifact@v5
         if: always()

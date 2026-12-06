@@ -1779,6 +1779,16 @@ struct EditorView: View {
         if DemoMode.customize { after(1.2) { showCustomize = true } }
         if DemoMode.zoomBox { after(1.2) { perform(.zoomBox) } }
         if DemoMode.addSpace { after(1.2) { openAddSpace() } }
+        if DemoMode.reviewPanel { after(1.5) { showReview = true } }
+        if DemoMode.lassoMenu { tools.tool = .lasso; after(1.5) { showToolSettings = true } }
+        if DemoMode.screenshotMode { tools.tool = .lasso; after(1.5) { screenshotMode = true } }
+        if DemoMode.screenshotPanel {
+            after(3.0) {
+                let b = UIScreen.main.bounds
+                let box = CGRect(x: b.width * 0.12, y: b.height * 0.16, width: b.width * 0.6, height: b.height * 0.3)
+                if let img = controller.surface?.snapshot(windowRect: box) { screenshot = ScreenshotImage(image: img) }
+            }
+        }
     }
 }
 

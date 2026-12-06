@@ -104,6 +104,8 @@ struct LibraryView: View {
         didRunDemo = true
         DemoMode.seedIfNeeded(store)
         DemoMode.seedFeatures(store)
+        DemoMode.seed119(store)
+        if DemoMode.reviewList { selection = .review }
         if let pdf = store.activeNotebooks.first(where: { $0.title == DemoMode.pdfTestTitle }) {
             var n = pdf
             n.darkPages = DemoMode.darkPDF ? true : nil
@@ -618,6 +620,9 @@ struct NotesGridView: View {
             }
             if DemoMode.showNew {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { showNewMenu = true }
+            }
+            if DemoMode.importSheet {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { importFiles(DemoMode.importSamples(), openSingle: false) }
             }
             if let q = DemoMode.value(after: "-FolioSearch") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { query = q }
