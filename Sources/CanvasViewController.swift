@@ -51,8 +51,9 @@ final class InfiniteBackgroundView: UIView {
         switch template {
         case .blank: step = 0
         case .grid, .dotted: step = 25
-        case .ruled, .cornell: step = 32
+        case .ruled, .cornell, .todo, .weeklyPlanner: step = 32
         case .narrowRuled: step = 24
+        case .engineering, .drawingSheet, .isometric, .termPlanner, .music: step = 25
         }
         step *= min(max(spacing, 0.5), 2.5)
         if step > 0 {
@@ -138,7 +139,7 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
         }
         ink.setSize(extent)
         scroller.addSubview(marks)
-        ink.darkSurface = notebook.paper == .dark
+        ink.darkSurface = notebook.paper.isDark
         ink.highlights = marks
         ink.setDrawing(drawing)
         wireInk(ink)
@@ -296,7 +297,7 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
             store.updateNotebook(fresh)
         }
         view.backgroundColor = paper.uiColor
-        ink.darkSurface = paper == .dark
+        ink.darkSurface = paper.isDark
         background.template = template
         background.paper = paper
     }

@@ -210,6 +210,9 @@ struct EditorView: View {
     @AppStorage("folio.colorbarDock") private var colorDockRaw = ToolbarDock.top.rawValue
     @AppStorage("folio.pageLayout") private var pageLayout: PageLayout = PageLayout.saved
     @State private var showToolSettings = false
+    @State private var screenshotMode = false
+    @AppStorage("folio.lassoHints") private var lassoHints = 0
+    @State private var screenshot: ScreenshotImage?
     @State private var focusMode = false
     @State private var showPaper = false
     @State private var showSidebar = false
@@ -259,6 +262,7 @@ struct EditorView: View {
     @State private var showPomodoroFromPill = false
     @ObservedObject private var audio = NotebookAudio.shared
     @State private var showRecordings = false
+    @State private var showReview = false
     @Namespace private var toolNS
 
     /// Both bars stay fixed along the top edge.
@@ -289,6 +293,21 @@ struct EditorView: View {
                             tapeColor: tools.tapeColorHex, tapeWidth: tools.tapeWidth,
                             inputMode: tools.inputMode, ruler: tools.rulerActive, controller: controller)
                     .ignoresSafeArea()
+
+                if screenshotMode {
+                    ScreenshotOverlay(onCapture: { box in
+                        screenshotMode = false
+                        // Let the dimming go before the picture is taken.
+                        DispatchQueue.main.async {
+                            if let img = controller.surface?.snapshot(windowRect: box) {
+                                screenshot = ScreenshotImage(image: img)
+                            } else {
+                                showToast("Couldn't take the screenshot")
+                            }
+                        }
+                    }, onCancel: { screenshotMode = false })
+                    .zIndex(50)
+                }
 
                 if !isCanvas && !showSidebar && !inSplit {
                     edgeSwipeArea
@@ -375,6 +394,16 @@ struct EditorView: View {
         .sheet(item: $shareItem) { item in
             ActivityView(items: [item.url])
         }
+        .sheet(item: $screenshot) { shot in
+            ScreenshotPanel(image: shot.image, canAddToPage: !readOnly, onAddToPage: {
+                screenshot = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { placePhoto(shot.image) }
+            }, onDone: { message in
+                screenshot = nil
+                if let message { showToast(message) }
+            })
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showPaper) {
             PaperSheet(template: currentNotebook.template, paper: currentNotebook.paper,
                        spacing: currentNotebook.lineSpacing ?? 1, format: currentNotebook.pageFormat ?? .standard,
@@ -384,6 +413,16 @@ struct EditorView: View {
                 controller.board?.applyPaper(template: c.template, paper: c.paper)
                 controller.board?.applyLineSpacing(c.spacing)
             }
+        }
+        .sheet(isPresented: $showReview) {
+            ReviewPanel(notebookId: notebook.id) {
+                showReview = false
+                if let r = store.notebook(notebook.id)?.review {
+                    showToast("Next review: " + ReviewState.dayText(r.due))
+                }
+            }
+            .environmentObject(store)
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showCustomize) {
             CustomizeToolbarSheet(isCanvas: isCanvas)
@@ -551,7 +590,22 @@ struct EditorView: View {
     private func chrome(size: CGSize) -> some View {
         ZStack {
             HStack(alignment: .top) {
-                leftGroup
+                VStack(alignment: .leading, spacing: 8) {
+                    leftGroup
+                    // This notebook is due for review: tap to say how well you remembered it.
+                    if let r = currentNotebook.review, r.isDue() {
+                        Button { showReview = true } label: {
+                            Label(ReviewState.dueText(r.due), systemImage: "calendar.badge.clock")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .background(Capsule().fill(Color.orange))
+                        }
+                        .buttonStyle(PressableStyle())
+                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topLeading)))
+                    }
+                }
                 Spacer()
                 rightGroup
             }
@@ -619,7 +673,7 @@ struct EditorView: View {
         .onPreferenceChange(BarSizeKey.self) { barSizes = $0 }
         .animation(.easeOut(duration: 0.2), value: tools.tool.hasContextBar)
         // The bars are see-through, so their icons follow the paper, not the system theme.
-        .environment(\.colorScheme, currentNotebook.paper == .dark ? .dark : .light)
+        .environment(\.colorScheme, currentNotebook.paper.isDark ? .dark : .light)
     }
 
     private func dock(of bar: BarKind) -> ToolbarDock { bar == .tools ? toolsDock : colorsDock }
@@ -817,6 +871,7 @@ struct EditorView: View {
                              inOutline: currentPageId.flatMap(currentNotebook.outlineTitle) != nil,
                              zoomBoxOn: controller.zoomBoxOpen,
                              readOnly: readOnly,
+                             reviewDetail: currentNotebook.review.map { ReviewState.dueText($0.due) },
                              layout: $pageLayout,
                              inputMode: $tools.inputMode,
                              toolsDock: Binding(get: { toolsDock }, set: { d in withAnimation(.spring) { dockRaw = d.rawValue; toolsPlaceRaw = "" } }),
@@ -980,12 +1035,16 @@ struct EditorView: View {
             if selected {
                 // Tapping the chosen pen again offers the pen types; the highlighter and eraser show their options.
                 if tool == .pen { showPenTypes = true }
-                if tool == .eraser || tool == .highlighter { showToolSettings = true }
+                if tool == .eraser || tool == .highlighter || tool == .lasso { showToolSettings = true }
             } else {
                 tools.tool = tool
                 if tool == .text { showToast("Tap the page to type") }
                 if tool == .tape { showToast("Drag across writing to cover it") }
                 if tool == .shapes { showToast("Draw a shape and it snaps clean") }
+                if tool == .lasso && lassoHints < 3 {
+                    lassoHints += 1
+                    showToast("Tap Lasso again to take a screenshot")
+                }
             }
         } label: {
             Image(systemName: symbol)
@@ -1187,6 +1246,11 @@ struct EditorView: View {
         case .pen, .shapes: PenSettingsView().environmentObject(tools)
         case .highlighter: HighlighterSettingsView().environmentObject(tools)
         case .eraser: EraserSettingsView().environmentObject(tools)
+        case .lasso:
+            LassoSettingsView {
+                showToolSettings = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { screenshotMode = true }
+            }
         default: EmptyView()
         }
     }
@@ -1537,6 +1601,8 @@ struct EditorView: View {
             showToast(readOnly ? "Reading mode: the Pencil scrolls" : "Editing")
         case .info:
             closeMenus { showInfo = true }
+        case .review:
+            closeMenus { showReview = true }
         case .customizeToolbar:
             closeMenus { showCustomize = true }
         case .tool(let t):

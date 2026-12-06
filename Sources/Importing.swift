@@ -159,8 +159,9 @@ final class ImportInbox: ObservableObject {
 @MainActor
 enum ImportRunner {
     /// A PDF, Word document, PowerPoint or picture as a new notebook. Nil when it can't be read.
-    static func notebook(from url: URL, folderId: UUID?, store: LibraryStore) async -> Notebook? {
-        let title = url.deletingPathExtension().lastPathComponent
+    static func notebook(from url: URL, folderId: UUID?, store: LibraryStore, title name: String? = nil) async -> Notebook? {
+        let typed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = typed.isEmpty ? url.deletingPathExtension().lastPathComponent : typed
         // A PDF is kept as the PDF itself: sharp at any zoom and small on disk.
         if FileImporter.isPDF(url),
            let nb = FileImporter.withAccess(to: url, { store.importPDFNotebook(title: title, folderId: folderId, url: url) }) {
@@ -168,6 +169,55 @@ enum ImportRunner {
         }
         let images = await FileImporter.pages(from: url)
         return store.importNotebook(title: title, folderId: folderId, pages: images)
+    }
+
+    /// Adds a file's pages to the end of a notebook. Returns how many pages were added.
+    static func append(_ url: URL, to notebookId: UUID, store: LibraryStore) async -> Int {
+        if FileImporter.isPDF(url) {
+            let n = FileImporter.withAccess(to: url) { store.appendPDF(url, to: notebookId) }
+            if n > 0 { return n }
+        }
+        let images = await FileImporter.pages(from: url)
+        return store.appendImages(images, to: notebookId)
+    }
+
+    /// Runs what was chosen in the Add File sheet.
+    static func run(_ plan: ImportChoice, store: LibraryStore,
+                    progress: (String) -> Void) async -> ImportResult {
+        var made: [Notebook] = [], failed: [String] = []
+        var pagesAdded = 0
+        var target: UUID?
+        switch plan.destination {
+        case .existing(let id): target = id
+        case .newNotebook: break
+        }
+        for (i, url) in plan.urls.enumerated() {
+            let name = plan.names.indices.contains(i) ? plan.names[i] : ""
+            progress(name.isEmpty ? url.deletingPathExtension().lastPathComponent : name)
+            await Task.yield()
+            if let t = target {
+                let n = await append(url, to: t, store: store)
+                if n > 0 { pagesAdded += n } else { failed.append(url.lastPathComponent) }
+            } else if let nb = await notebook(from: url, folderId: plan.folderId, store: store,
+                                              title: plan.combine ? plan.combinedName : name) {
+                made.append(nb)
+                // Combining: the other files go into this first notebook.
+                if plan.combine { target = nb.id }
+            } else {
+                failed.append(url.lastPathComponent)
+            }
+            if url.path.contains("/FolioImport/") { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        }
+        if case .existing(let id) = plan.destination, let nb = store.notebook(id) {
+            return ImportResult(made: pagesAdded > 0 ? [nb] : [], failed: failed,
+                                customTitle: pagesAdded > 0 ? "Added to “\(nb.title)”" : nil,
+                                customMessage: pagesAdded > 0 ? "\(pagesAdded) page\(pagesAdded == 1 ? "" : "s") added at the end." : nil)
+        }
+        if plan.combine, let nb = made.first.flatMap({ store.notebook($0.id) }) {
+            return ImportResult(made: [nb], failed: failed, customTitle: "Imported “\(nb.title)”",
+                                customMessage: failed.isEmpty ? "\(plan.urls.count) files in one notebook, \(nb.pages.count) pages." : nil)
+        }
+        return ImportResult(made: made, failed: failed)
     }
 
     /// Imports several files one after another. `progress` gets each file's name as it starts.
@@ -194,14 +244,178 @@ struct ImportResult: Identifiable {
     let id = UUID()
     let made: [Notebook]
     let failed: [String]
+    var customTitle: String? = nil
+    var customMessage: String? = nil
 
     var title: String {
+        if let customTitle { return customTitle }
         if made.isEmpty { return "Couldn't Import" }
         return made.count == 1 ? "Imported “\(made[0].title)”" : "Imported \(made.count) Files"
     }
 
     var message: String {
+        if let customMessage { return customMessage }
         if failed.isEmpty { return made.count == 1 ? "It's a new notebook in your library." : "Each one is a new notebook." }
         return "These couldn't be read: " + failed.joined(separator: ", ")
+    }
+}
+
+// MARK: - Asking where a file goes
+
+/// What to do with files being added: names, and a new notebook (in a folder) or the end of an
+/// existing notebook.
+struct ImportChoice {
+    enum Destination: Equatable { case newNotebook, existing(UUID) }
+    var urls: [URL]
+    var names: [String]
+    var destination: Destination = .newNotebook
+    var folderId: UUID?
+    /// Several files into one new notebook.
+    var combine = false
+    var combinedName = ""
+}
+
+/// Files waiting for the Add File sheet.
+struct ImportPlan: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+    let folderId: UUID?
+}
+
+/// Asked whenever files come in: what to call them, and whether each becomes a new notebook (in
+/// which folder), all go into one notebook, or the pages are added to a notebook you already have.
+struct ImportSheet: View {
+    @EnvironmentObject var store: LibraryStore
+    let plan: ImportPlan
+    let onImport: (ImportChoice) -> Void
+    let onCancel: () -> Void
+
+    @State private var names: [String] = []
+    @State private var toExisting = false
+    @State private var folderId: UUID?
+    @State private var combine = false
+    @State private var combinedName = ""
+    @State private var target: UUID?
+    @State private var search = ""
+
+    private var many: Bool { plan.urls.count > 1 }
+
+    private var candidates: [Notebook] {
+        let list = store.sorted(store.activeNotebooks.filter { !$0.isCanvas }, by: .modified)
+        return search.isEmpty ? list : list.filter { $0.title.localizedCaseInsensitiveContains(search) }
+    }
+
+    private var canImport: Bool { !toExisting || target != nil }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Add as", selection: $toExisting) {
+                        Text(many ? "New Notebooks" : "New Notebook").tag(false)
+                        Text("Add to a Notebook").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+
+                if !toExisting {
+                    if many {
+                        Section {
+                            Toggle("Combine into One Notebook", isOn: $combine.animation())
+                        } footer: {
+                            Text(combine ? "The files' pages go one after another in a single notebook."
+                                         : "Each file becomes its own notebook.")
+                        }
+                    }
+                    if combine {
+                        Section("Name") {
+                            TextField("Notebook name", text: $combinedName)
+                        }
+                    } else {
+                        Section(many ? "Names" : "Name") { nameFields }
+                    }
+                    Section("Folder") {
+                        Picker("Put it in", selection: $folderId) {
+                            Label("Unfiled", systemImage: "tray").tag(UUID?.none)
+                            ForEach(store.folderTree(), id: \.folder.id) { item in
+                                Text(String(repeating: "   ", count: item.depth) + item.folder.name)
+                                    .tag(UUID?.some(item.folder.id))
+                            }
+                        }
+                    }
+                } else {
+                    Section {
+                        TextField("Search notebooks", text: $search)
+                        if candidates.isEmpty {
+                            Text("No notebooks").foregroundStyle(.secondary)
+                        }
+                        ForEach(candidates) { nb in
+                            Button { target = nb.id } label: {
+                                HStack(spacing: 12) {
+                                    NotebookCoverView(cover: nb.cover, notebook: nb)
+                                        .frame(width: 30, height: 40)
+                                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(nb.title).foregroundStyle(Color.primary).lineLimit(1)
+                                        Text("\(nb.pages.count) pages · " + (nb.folderId.map { store.folderPath($0) } ?? "Unfiled"))
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if target == nb.id {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.action)
+                                    }
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Add the pages to the end of")
+                    }
+                }
+            }
+            .navigationTitle(many ? "Add \(plan.urls.count) Files" : "Add File")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(toExisting ? "Add" : "Import") {
+                        onImport(ImportChoice(urls: plan.urls, names: names,
+                                              destination: toExisting ? .existing(target!) : .newNotebook,
+                                              folderId: folderId, combine: many && combine,
+                                              combinedName: combinedName))
+                    }
+                    .bold()
+                    .disabled(!canImport)
+                }
+            }
+        }
+        .onAppear {
+            names = plan.urls.map { $0.deletingPathExtension().lastPathComponent }
+            combinedName = names.first ?? ""
+            folderId = plan.folderId
+        }
+    }
+
+    @ViewBuilder
+    private var nameFields: some View {
+        ForEach(names.indices, id: \.self) { i in
+            HStack {
+                Image(systemName: icon(plan.urls[i])).foregroundStyle(.secondary).frame(width: 22)
+                TextField("Name", text: Binding(get: { names.indices.contains(i) ? names[i] : "" },
+                                                set: { if names.indices.contains(i) { names[i] = $0 } }))
+            }
+        }
+    }
+
+    private func icon(_ url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "pdf": return "doc.richtext"
+        case "doc", "docx": return "doc.text"
+        case "ppt", "pptx": return "rectangle.on.rectangle"
+        default: return "photo"
+        }
     }
 }

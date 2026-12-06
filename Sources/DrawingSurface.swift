@@ -152,6 +152,17 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
     /// Turn the ink layers on or off for the current tool / read-only state.
     func applyCanvasEnabled(_ enabled: Bool) {}
     func saveAll() {}
+    /// A sharp picture of part of the screen (a box in window coordinates), for the lasso screenshot.
+    func snapshot(windowRect: CGRect) -> UIImage? {
+        let r = view.convert(windowRect, from: nil).intersection(view.bounds)
+        guard r.width > 4, r.height > 4 else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = min(3, 2400 / max(r.width, r.height) + 1)
+        return UIGraphicsImageRenderer(size: r.size, format: format).image { _ in
+            view.drawHierarchy(in: CGRect(origin: CGPoint(x: -r.minX, y: -r.minY), size: view.bounds.size),
+                               afterScreenUpdates: false)
+        }
+    }
     func resetZoom() {}
     /// The object layers (under the ink, over the ink) at a point in `view`.
     func objectLayers(at point: CGPoint) -> (under: ElementsLayer, over: ElementsLayer)? { nil }

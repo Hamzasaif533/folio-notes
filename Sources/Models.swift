@@ -122,6 +122,8 @@ struct CoverStyle: Codable, Hashable {
 
 enum PageTemplate: String, Codable, CaseIterable, Identifiable {
     case blank, ruled, narrowRuled, grid, dotted, cornell
+    // Added in 1.19.
+    case engineering, drawingSheet, isometric, weeklyPlanner, termPlanner, todo, music
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -131,14 +133,25 @@ enum PageTemplate: String, Codable, CaseIterable, Identifiable {
         case .grid: return "Grid"
         case .dotted: return "Dotted"
         case .cornell: return "Cornell"
+        case .engineering: return "Engineering Grid"
+        case .drawingSheet: return "Drawing Sheet"
+        case .isometric: return "Isometric"
+        case .weeklyPlanner: return "Weekly Planner"
+        case .termPlanner: return "2026–27 Planner"
+        case .todo: return "To-Do List"
+        case .music: return "Music"
         }
     }
 }
 
 enum PaperColor: String, Codable, CaseIterable, Identifiable {
     case white, cream, yellow, gray, dark
+    // Added in 1.19: engineering green, and blueprint blue (a dark paper with white lines).
+    case green, blueprint
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { self == .blueprint ? "Blueprint" : rawValue.capitalized }
+    /// Dark paper: lines are light and you write in light colours.
+    var isDark: Bool { self == .dark || self == .blueprint }
 
     var uiColor: UIColor {
         switch self {
@@ -147,6 +160,8 @@ enum PaperColor: String, Codable, CaseIterable, Identifiable {
         case .yellow: return UIColor(hex: "#FFF8C9")
         case .gray: return UIColor(hex: "#F0F0F0")
         case .dark: return UIColor(hex: "#2A2A2E")
+        case .green: return UIColor(hex: "#EEF6E8")
+        case .blueprint: return UIColor(hex: "#1E4F8C")
         }
     }
 
@@ -157,6 +172,8 @@ enum PaperColor: String, Codable, CaseIterable, Identifiable {
         case .yellow: return UIColor(hex: "#9CC1DF")
         case .gray: return UIColor(hex: "#C6C6C6")
         case .dark: return UIColor(hex: "#4C4C54")
+        case .green: return UIColor(hex: "#A9CF9A")
+        case .blueprint: return UIColor(hex: "#5F8CC4")
         }
     }
 
@@ -164,7 +181,127 @@ enum PaperColor: String, Codable, CaseIterable, Identifiable {
     static let darkImport = UIColor(hex: "#1F1F22")
 
     var marginColor: UIColor {
-        self == .dark ? UIColor(hex: "#7A4A4A") : UIColor(hex: "#E9A3A3")
+        switch self {
+        case .dark: return UIColor(hex: "#7A4A4A")
+        case .blueprint: return UIColor(hex: "#A9C6EA")
+        case .green: return UIColor(hex: "#6FAE5C")
+        default: return UIColor(hex: "#E9A3A3")
+        }
+    }
+
+    /// Strong lines (borders, every fifth grid line, planner boxes).
+    var boldLineColor: UIColor {
+        switch self {
+        case .blueprint: return UIColor(hex: "#B8D0EE")
+        case .dark: return UIColor(hex: "#6E6E78")
+        case .green: return UIColor(hex: "#6FAE5C")
+        default: return lineColor.darker(0.18)
+        }
+    }
+
+    /// Printed words on planner pages.
+    var labelColor: UIColor {
+        switch self {
+        case .blueprint: return UIColor(hex: "#DCE8F7")
+        case .dark: return UIColor(hex: "#9A9AA4")
+        default: return UIColor(hex: "#6B7280")
+        }
+    }
+}
+
+/// Spaced repetition for one notebook: each time you go over it you say how well you remembered
+/// it, and the gap until the next review grows (1 day, 3 days, about a week, then weeks and months).
+/// The same idea as Anki's: a notebook you find hard comes back sooner.
+struct ReviewState: Codable, Hashable {
+    var reps = 0
+    /// Days until the next review, as last set.
+    var interval: Double = 0
+    /// How fast the gaps grow for this notebook (lower = harder).
+    var ease: Double = 2.5
+    var last: Date?
+    var due: Date
+    /// Times reviewed in all.
+    var count = 0
+
+    enum Grade: Int, CaseIterable, Identifiable {
+        case again, hard, good, easy
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .again: return "Again"
+            case .hard: return "Hard"
+            case .good: return "Good"
+            case .easy: return "Easy"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .again: return "Forgot most of it"
+            case .hard: return "Remembered with effort"
+            case .good: return "Remembered it"
+            case .easy: return "Knew it well"
+            }
+        }
+    }
+
+    /// Scheduled for the first time: due tomorrow.
+    static func start(now: Date = Date()) -> ReviewState {
+        let cal = Calendar.current
+        return ReviewState(due: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now)
+    }
+
+    /// The schedule after a review graded `g`.
+    func next(_ g: Grade, now: Date = Date()) -> ReviewState {
+        var s = self
+        switch g {
+        case .again:
+            s.reps = 0
+            s.interval = 1
+            s.ease = max(1.3, ease - 0.2)
+        case .hard:
+            s.interval = reps == 0 ? 1 : interval * 1.2
+            s.ease = max(1.3, ease - 0.15)
+            s.reps += 1
+        case .good:
+            s.interval = reps == 0 ? 1 : (reps == 1 ? 3 : interval * ease)
+            s.reps += 1
+        case .easy:
+            s.interval = reps == 0 ? 3 : (reps == 1 ? 6 : interval * ease * 1.3)
+            s.ease = ease + 0.15
+            s.reps += 1
+        }
+        s.interval = min(max(s.interval.rounded(), 1), 365)
+        s.last = now
+        s.count += 1
+        let cal = Calendar.current
+        s.due = cal.date(byAdding: .day, value: Int(s.interval), to: cal.startOfDay(for: now)) ?? now
+        return s
+    }
+
+    /// Due today or earlier.
+    func isDue(now: Date = Date()) -> Bool {
+        due <= Calendar.current.startOfDay(for: now).addingTimeInterval(86_399)
+    }
+
+    /// "Review today", "Review tomorrow", "Review Thu 11 Dec", "Overdue 2 days".
+    static func dueText(_ due: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: due)).day ?? 0
+        switch days {
+        case ..<(-1): return "Overdue \(-days) days"
+        case -1: return "Overdue 1 day"
+        case 0: return "Review today"
+        case 1: return "Review tomorrow"
+        default: return "Review " + dayText(due)
+        }
+    }
+
+    /// "Thu 11 Dec" (with the year when it isn't this year).
+    static func dayText(_ d: Date) -> String {
+        let cal = Calendar.current
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate(cal.isDate(d, equalTo: Date(), toGranularity: .year) ? "EEE d MMM" : "EEE d MMM yyyy")
+        return f.string(from: d)
     }
 }
 
@@ -195,6 +332,8 @@ struct Notebook: Identifiable, Codable, Hashable {
     var darkPages: Bool? = nil
     // Added in 1.14: ticked off (e.g. a lecture you've gone through).
     var done: Bool? = nil
+    // Added in 1.19: when to go over it again (spaced repetition); nil when it isn't scheduled.
+    var review: ReviewState? = nil
 
     var isStarred: Bool { starred ?? false }
     var spacing: CGFloat { CGFloat(lineSpacing ?? 1) }

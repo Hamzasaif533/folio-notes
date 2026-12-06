@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case all, starred, unfiled, trash, folders
+    case all, starred, unfiled, trash, folders, review
     case folder(UUID)
 }
 
@@ -186,6 +186,8 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
                 .padding(.horizontal, 4)
 
+                // Spaced repetition: notebooks due today or overdue.
+                tile(.review, title: "Review", icon: "calendar.badge.clock", tint: .orange, count: store.dueReviewCount)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     tile(.all, title: "All Notes", icon: "house", tint: .primary, count: store.activeNotebooks.count)
                     tile(.starred, title: "Starred", icon: "star", tint: .yellow, count: store.starredNotebooks.count)
@@ -441,6 +443,8 @@ struct NotesGridView: View {
     @State private var confirmBulkDelete = false
     @State private var importing: String?
     @State private var importResult: ImportResult?
+    /// Files waiting for the Add File sheet (where they go, what they're called).
+    @State private var importPlan: ImportPlan?
     @State private var showSettings = false
     @ObservedObject private var textIndex = PDFTextIndex.shared
 
@@ -452,6 +456,7 @@ struct NotesGridView: View {
         case .starred: return "Starred"
         case .unfiled: return "Unfiled"
         case .trash: return "Trash"
+        case .review: return "Review"
         case .folders: return "Folders"
         case .folder(let id): return store.folder(id)?.name ?? "Folder"
         }
@@ -464,13 +469,15 @@ struct NotesGridView: View {
         case .starred: base = store.starredNotebooks
         case .unfiled: base = store.unfiledNotebooks
         case .trash: base = store.trashedNotebooks
+        case .review: base = store.reviewNotebooks
         case .folder(let id): base = store.notebooks(in: id)
         }
         // Searching finds titles and words inside imported PDFs.
         let filtered = query.isEmpty ? base : base.filter {
             $0.title.localizedCaseInsensitiveContains(query) || textIndex.page(in: $0, matching: query) != nil
         }
-        return store.sorted(filtered, by: sort)
+        // Reviews stay in the order they're due.
+        return selection == .review ? filtered : store.sorted(filtered, by: sort)
     }
 
     private var currentFolderId: UUID? {
@@ -625,6 +632,20 @@ struct NotesGridView: View {
                 }
             }
         }
+        .sheet(item: $importPlan) { plan in
+            ImportSheet(plan: plan,
+                        onImport: { choice in
+                            importPlan = nil
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { runImport(choice) }
+                        },
+                        onCancel: {
+                            for u in plan.urls where u.path.contains("/FolioImport/") {
+                                try? FileManager.default.removeItem(at: u.deletingLastPathComponent())
+                            }
+                            importPlan = nil
+                        })
+                .environmentObject(store)
+        }
         .alert(item: $importResult) { r in
             if r.made.count == 1, r.failed.isEmpty {
                 let nb = r.made[0]
@@ -701,19 +722,29 @@ struct NotesGridView: View {
         }
     }
 
-    /// Each PDF, Word document or PowerPoint becomes a new notebook to write on (one page per page or slide).
+    /// Files coming in: first ask what to call them and where they go.
     private func importFiles(_ urls: [URL], openSingle: Bool) {
-        let folderId = currentFolderId
+        guard !urls.isEmpty else { return }
+        if importPlan != nil {
+            // Already asking about other files: these join them.
+            importPlan = ImportPlan(urls: importPlan!.urls + urls, folderId: importPlan!.folderId)
+        } else {
+            importPlan = ImportPlan(urls: urls, folderId: currentFolderId)
+        }
+    }
+
+    /// Imports as chosen in the Add File sheet. One new notebook opens straight away.
+    private func runImport(_ choice: ImportChoice) {
         Task { @MainActor in
-            let r = await ImportRunner.notebooks(from: urls, folderId: folderId, store: store) { name in
+            let r = await ImportRunner.run(choice, store: store) { name in
                 withAnimation { importing = name }
             }
             withAnimation { importing = nil }
-            if openSingle, r.made.count == 1, r.failed.isEmpty {
+            if choice.destination == .newNotebook, !choice.combine, r.made.count == 1, r.failed.isEmpty {
                 let nb = r.made[0]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onOpen(nb) }
             } else {
-                importResult = ImportResult(made: r.made, failed: r.failed)
+                importResult = r
             }
         }
     }
@@ -743,7 +774,9 @@ struct NotesGridView: View {
                     }
                 } label: {
                     NotebookTile(notebook: nb, zoomNS: zoomNS,
-                                 note: searchHit(nb).map { "Found on page \($0 + 1)" })
+                                 note: searchHit(nb).map { "Found on page \($0 + 1)" }
+                                    ?? nb.review.map { ReviewState.dueText($0.due) },
+                                 noteAlert: searchHit(nb) == nil && (nb.review?.isDue() ?? false))
                         .overlay(alignment: .topLeading) {
                             if selecting { checkmark(picked.contains(nb.id)) }
                         }
@@ -939,6 +972,7 @@ struct NotesGridView: View {
         switch selection {
         case .trash: return "Trash is empty"
         case .starred: return "Star a notebook to see it here"
+        case .review: return "Open a notebook, then ⋯ › Review, to have Folio tell you when to go over it again"
         case .folders: return "No folders"
         default: return "No notebooks"
         }
@@ -952,6 +986,25 @@ struct NotesGridView: View {
         } else {
             Button { store.setStarred(nb.id, !nb.isStarred) } label: {
                 Label(nb.isStarred ? "Unstar" : "Star", systemImage: nb.isStarred ? "star.slash" : "star")
+            }
+            if let r = nb.review {
+                Menu {
+                    ForEach(ReviewState.Grade.allCases) { g in
+                        Button { store.setReview(nb.id, r.next(g)) } label: {
+                            Text("\(g.title) · next \(ReviewState.dayText(r.next(g).due))")
+                        }
+                    }
+                    Divider()
+                    Button(role: .destructive) { store.setReview(nb.id, nil) } label: {
+                        Label("Stop Reviewing", systemImage: "calendar.badge.minus")
+                    }
+                } label: {
+                    Label("Reviewed It… (\(ReviewState.dueText(r.due)))", systemImage: "calendar.badge.clock")
+                }
+            } else {
+                Button { store.setReview(nb.id, .start()) } label: {
+                    Label("Start Reviewing", systemImage: "calendar.badge.plus")
+                }
             }
             Button { withAnimation(.snappy) { store.setDone(nb.id, !nb.isDone) } } label: {
                 Label(nb.isDone ? "Mark as Not Done" : "Mark as Done",

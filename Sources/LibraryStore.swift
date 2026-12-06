@@ -81,6 +81,19 @@ final class LibraryStore: ObservableObject {
     var starredNotebooks: [Notebook] { activeNotebooks.filter { $0.isStarred } }
     var unfiledNotebooks: [Notebook] { activeNotebooks.filter { $0.folderId == nil } }
     var trashedNotebooks: [Notebook] { notebooks.filter { $0.isTrashed } }
+    /// Notebooks on a review schedule, the one due soonest first.
+    var reviewNotebooks: [Notebook] {
+        activeNotebooks.filter { $0.review != nil }.sorted { $0.review!.due < $1.review!.due }
+    }
+    /// How many are due today or overdue.
+    var dueReviewCount: Int { activeNotebooks.filter { $0.review?.isDue() ?? false }.count }
+
+    /// Starts, updates or (nil) stops a notebook's review schedule.
+    func setReview(_ id: UUID, _ review: ReviewState?) {
+        guard let i = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        notebooks[i].review = review
+        persist()
+    }
 
     // MARK: Star & trash
 
@@ -489,6 +502,35 @@ final class LibraryStore: ObservableObject {
         }
         usePDFSizes(notebookId: nb.id, pageIds: ids)
         return notebook(nb.id)
+    }
+
+    /// Adds every page of a PDF to the end of a notebook (kept as the PDF itself). Returns how many.
+    func appendPDF(_ url: URL, to notebookId: UUID) -> Int {
+        guard let added = addPDFFile(url, notebookId: notebookId), let nb = notebook(notebookId) else { return 0 }
+        var ids: [UUID] = []
+        savingPaused = true
+        for k in 0..<added.pages {
+            guard let pid = insertPage(notebookId: notebookId, at: nb.pages.count + k, formatted: false) else { break }
+            savePDFRef(PDFPageRef(file: added.file, index: k), notebookId: notebookId, pageId: pid)
+            ids.append(pid)
+        }
+        savingPaused = false
+        usePDFSizes(notebookId: notebookId, pageIds: ids)
+        return ids.count
+    }
+
+    /// Adds pictures (pages of a Word file, slides, photos) to the end of a notebook. Returns how many.
+    func appendImages(_ images: [UIImage], to notebookId: UUID) -> Int {
+        guard let nb = notebook(notebookId) else { return 0 }
+        var n = 0
+        savingPaused = true
+        for (k, img) in images.enumerated() {
+            guard let pid = insertPage(notebookId: notebookId, at: nb.pages.count + k, formatted: false) else { break }
+            saveBackground(img.scaledDown(maxSide: 2400), notebookId: notebookId, pageId: pid)
+            n += 1
+        }
+        savingPaused = false
+        return n
     }
 
     /// The size a PDF page is shown at, in page units (A4 is 800 units wide).

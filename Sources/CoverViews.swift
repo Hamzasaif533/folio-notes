@@ -347,6 +347,8 @@ struct NotebookTile: View {
     var zoomNS: Namespace.ID? = nil
     /// Shown instead of the date (e.g. where a search found the word).
     var note: String? = nil
+    /// Show the note in orange (a review that's due).
+    var noteAlert = false
 
     var body: some View {
         VStack(spacing: 4) {
@@ -400,8 +402,8 @@ struct NotebookTile: View {
                 .padding(.top, 10)
             if let note {
                 Text(note)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.action)
+                    .font(.system(size: 13, weight: noteAlert ? .semibold : .medium))
+                    .foregroundStyle(noteAlert ? Color.orange : Theme.action)
             } else {
                 Text(Self.dateText(notebook.modifiedAt))
                     .font(.system(size: 13))

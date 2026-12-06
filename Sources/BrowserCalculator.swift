@@ -206,8 +206,10 @@ struct FloatingBrowser: View {
             let bounds = geo.size
             let o = clampedOrigin(origin ?? CGPoint(x: bounds.width - size.width - 24, y: 80), in: bounds)
             VStack(spacing: 0) {
+                // Measured against the screen, not the bar: the bar moves with the finger, and
+                // measuring in its own space made the window jump and skip while dragging.
                 bar
-                    .gesture(DragGesture(minimumDistance: 2)
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
                         .onChanged { v in
                             let from = dragFrom ?? o
                             if dragFrom == nil { dragFrom = o }
@@ -233,6 +235,8 @@ struct FloatingBrowser: View {
             .overlay(alignment: .bottomTrailing) { resizeGrip(bounds: bounds, origin: o) }
             .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
             .offset(x: o.x, y: o.y)
+            // Follow the finger exactly, with no animation catching up.
+            .transaction { $0.animation = nil }
         }
         .onAppear {
             if web.webView.url == nil { web.load(lastURL) }
@@ -297,7 +301,7 @@ struct FloatingBrowser: View {
             .background(Circle().fill(Color.black.opacity(0.55)))
             .padding(6)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in
                     let from = sizeFrom ?? size
                     if sizeFrom == nil { sizeFrom = size }

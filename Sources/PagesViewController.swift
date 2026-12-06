@@ -35,7 +35,7 @@ final class PageView: UIView {
     private(set) var hasImport: Bool
 
     var template: PageTemplate { didSet { rebuildTemplate() } }
-    var paper: PaperColor { didSet { rebuildTemplate(); ink.darkSurface = paper == .dark } }
+    var paper: PaperColor { didSet { rebuildTemplate(); ink.darkSurface = paper.isDark } }
     /// Line spacing of the template (1 = normal).
     var spacing: CGFloat = 1 { didSet { if spacing != oldValue { rebuildTemplate() } } }
     private(set) var background: UIImage? {
@@ -130,7 +130,7 @@ final class PageView: UIView {
         under = ElementsLayer(model: model, overInk: false)
         over = ElementsLayer(model: model, overInk: true)
         super.init(frame: .zero)
-        ink.darkSurface = paper == .dark
+        ink.darkSurface = paper.isDark
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.13
         layer.shadowRadius = 6
@@ -228,7 +228,7 @@ final class PageView: UIView {
             audioGlow = l
         }
         // Under the ink and tinting the paper, like a highlighter, so the writing stays clear.
-        let dark = paper == .dark || showsDark
+        let dark = paper.isDark || showsDark
         l.compositingFilter = dark ? nil : "multiplyBlendMode"
         l.fillColor = UIColor(red: 1, green: 0.62, blue: 0.1, alpha: dark ? 0.35 : 0.42).cgColor
         let z = max(zoom, 0.01)
@@ -351,6 +351,10 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     var horizontal: Bool { layout != .vertical }
     /// Two pages side by side, turned a pair at a time.
     private var spreads: Bool { layout == .twoPages }
+    /// Settings › Snap to Pages: scrolling down settles on one whole page at a time.
+    private var snapPages: Bool { UserDefaults.standard.bool(forKey: "folio.snapPages") }
+    /// At the normal (fit) zoom, where snapping applies.
+    private var atFit: Bool { abs(docZoom * scrollView.zoomScale - fitZoom) < 0.01 }
     /// The gap between the two pages of a pair, in page units.
     private static let spineUnits: CGFloat = 4
 
@@ -640,6 +644,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         isBaking = true
         scrollView.zoomScale = 1
         isBaking = false
+        // Snapping settles quickly, like turning a page.
+        scrollView.decelerationRate = snapPages && !horizontal ? .fast : .normal
         layoutPages()
         scrollTo(page: anchor, animated: false)
         reportPage(force: true)
@@ -666,8 +672,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             let pairW = ps.width * 2 + Self.spineUnits
             return max(min(w / pairW, (view.bounds.height - 24) / ps.height), 0.1)
         }
-        if horizontal {
-            // Whole page on screen, side by side like a book.
+        if horizontal || snapPages {
+            // Whole page on screen (side by side like a book, or one page at a time going down).
             return max(min(w / ps.width, (view.bounds.height - 24) / ps.height), 0.1)
         }
         return w / ps.width
@@ -792,8 +798,16 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             let vertical = max(0, (scrollView.bounds.height - cs.height) / 2)
             scrollView.contentInset = UIEdgeInsets(top: vertical, left: h, bottom: vertical + extra, right: h)
         } else {
-            let bottom = view.safeAreaInsets.bottom + 60 + extra
-            scrollView.contentInset = UIEdgeInsets(top: 0, left: side, bottom: bottom, right: side)
+            var top: CGFloat = 0
+            var bottom = view.safeAreaInsets.bottom + 60 + extra
+            if snapPages {
+                // Room above the first page and below the last, so each can sit in the middle.
+                let pageH = fitBase.height * docZoom * scrollView.zoomScale
+                let v = max(0, (scrollView.bounds.height - pageH) / 2)
+                top = v
+                bottom = max(bottom, v)
+            }
+            scrollView.contentInset = UIEdgeInsets(top: top, left: side, bottom: bottom, right: side)
         }
     }
 
@@ -865,6 +879,10 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     /// In horizontal view at normal zoom, a swipe lands on a whole page.
     func scrollViewWillEndDragging(_ sv: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset target: UnsafeMutablePointer<CGPoint>) {
+        if sv === scrollView, !horizontal, snapPages, atFit, !pageOffsets.isEmpty {
+            snapDown(velocity: velocity.y, target: target)
+            return
+        }
         guard sv === scrollView, horizontal, abs(docZoom * sv.zoomScale - fitZoom) < 0.01 else { return }
         guard !pageOffsets.isEmpty else { return }
         let x = (target.pointee.x + sv.contentInset.left) / docZoom
@@ -882,6 +900,28 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             return
         }
         target.pointee.x = clamped(CGPoint(x: pageOffsets[index] * docZoom - sv.contentInset.left, y: 0)).x
+    }
+
+    /// Snap to Pages, going down: land with one whole page in the middle of the screen. A flick
+    /// turns one page; a slow drag settles on the nearest page.
+    private func snapDown(velocity: CGFloat, target: UnsafeMutablePointer<CGPoint>) {
+        let z = docZoom
+        let h = scrollView.bounds.height
+        func centred(_ i: Int) -> CGFloat {
+            let ph = pageViews[i].unitSize.height * z
+            return pageOffsets[i] * z + ph / 2 - h / 2
+        }
+        let here = min(max(currentPage, 0), pageViews.count - 1)
+        let landing = target.pointee.y
+        var index = pageViews.indices.min { abs(centred($0) - landing) < abs(centred($1) - landing) } ?? here
+        if velocity > 0.2 { index = min(max(index, here), here + 1) } else if velocity < -0.2 { index = max(min(index, here), here - 1) }
+        index = min(max(index, 0), pageViews.count - 1)
+        // Past the last page lies the New Page card.
+        if here == pageViews.count - 1, index == here, velocity > 0.2 {
+            target.pointee.y = clamped(CGPoint(x: 0, y: .greatestFiniteMagnitude)).y
+            return
+        }
+        target.pointee.y = clamped(CGPoint(x: target.pointee.x, y: centred(index))).y
     }
 
     private func reportPage(force: Bool) {
@@ -905,7 +945,11 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         // In Two Pages, a page is shown with its partner.
         let page = spreads ? page - page % 2 : page
         let start = pageOffsets.indices.contains(page) ? pageOffsets[page] : CGFloat(page) * pageStep
-        let d = start * docZoom * scrollView.zoomScale
+        var d = start * docZoom * scrollView.zoomScale
+        if !horizontal, snapPages, atFit {
+            // The page in the middle of the screen.
+            d += (pageViews[page].unitSize.height * docZoom * scrollView.zoomScale - scrollView.bounds.height) / 2
+        }
         let p = horizontal
             ? CGPoint(x: d - scrollView.contentInset.left, y: scrollView.contentOffset.y)
             : CGPoint(x: scrollView.contentOffset.x, y: d)
@@ -1306,6 +1350,36 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         let nbId = notebook.id
         let store = self.store
         return { name in store.loadImageAsset(name, notebookId: nbId) }
+    }
+
+    /// A box inside one page is drawn again from the page itself (PDF, photos, text and ink), so it
+    /// stays sharp however far out the page is zoomed. A box across two pages is a plain screen picture.
+    override func snapshot(windowRect: CGRect) -> UIImage? {
+        let r = view.convert(windowRect, from: nil).intersection(view.bounds)
+        guard r.width > 4, r.height > 4 else { return nil }
+        let inContent = view.convert(r, to: contentView)
+        let hits = pageViews.indices.filter { pageViews[$0].frame.intersects(inContent) }
+        guard hits.count == 1, let i = hits.first else { return super.snapshot(windowRect: windowRect) }
+        let pv = pageViews[i]
+        let a = pv.under.unitPoint(view.convert(r.origin, to: pv.under))
+        let b = pv.under.unitPoint(view.convert(CGPoint(x: r.maxX, y: r.maxY), to: pv.under))
+        let unit = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            .intersection(CGRect(origin: .zero, size: pv.unitSize))
+        guard !unit.isNull, unit.width > 1, unit.height > 1 else { return super.snapshot(windowRect: windowRect) }
+        // About three pixels per screen point, at least as sharp as the page itself, at most 4000 px across.
+        var s = max(r.width * 3 / unit.width, 3)
+        s = min(s, 4000 / max(unit.width, unit.height))
+        let content = content(at: i)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let size = CGSize(width: (unit.width * s).rounded(), height: (unit.height * s).rounded())
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let c = ctx.cgContext
+            c.scaleBy(x: s, y: s)
+            c.translateBy(x: -unit.minX, y: -unit.minY)
+            PageRenderer.draw(content, template: notebook.template, paper: notebook.paper, in: c,
+                              imageLoader: imageLoader, inkScale: s)
+        }
     }
 
     /// The whole page (paper, objects and ink) as an image.

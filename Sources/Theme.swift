@@ -22,6 +22,14 @@ extension UIColor {
         self.init(red: r, green: g, blue: b, alpha: a)
     }
 
+    /// The same colour, darker by `amount` (0...1).
+    func darker(_ amount: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        let k = 1 - max(0, min(1, amount))
+        return UIColor(red: r * k, green: g * k, blue: b * k, alpha: a)
+    }
+
     var hexString: String {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         getRed(&r, green: &g, blue: &b, alpha: &a)
