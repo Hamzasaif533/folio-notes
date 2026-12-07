@@ -547,6 +547,9 @@ private struct WhatsNewView: View {
         ("safari", "The floating browser moves and resizes smoothly."),
         ("rectangle.portrait", "1.19.1: the Review and Screenshot panels open full size, so nothing is cut off."),
         ("hand.draw", "1.19.2: Snap to Pages scrolls normally, even with a gentle push, then settles on a page. The switch moved to the ••• menu."),
+        ("hand.tap", "1.19.3: two- and three-finger taps no longer trigger iPadOS's own undo after a menu or sheet closes."),
+        ("square.and.arrow.down", "1.19.3: files shared to Folio (from Google Drive, say) arrive even while a notebook is open."),
+        ("highlighter", "1.19.3: highlights, notes and drawings added to a PDF in another app (or by an AI) now show on its pages."),
     ]
     private let previous: [(String, String)] = [
         ("mic", "Record with your notes: the writing you made lights up as it plays, and tapping your writing plays what was said then."),

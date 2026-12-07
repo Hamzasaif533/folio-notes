@@ -134,6 +134,8 @@ struct SurfaceHost: UIViewControllerRepresentable {
         vc.setMode(tool: editorTool, feel: feel, readOnly: readOnly)
         if vc.zoomLocked != controller.zoomLocked { vc.zoomLocked = controller.zoomLocked }
         (vc as? PagesViewController)?.setLayout(layout)
+        // After a sheet or menu closes, take back the two- and three-finger gestures.
+        DispatchQueue.main.async { vc.claimEditingGestures() }
     }
 }
 

@@ -474,6 +474,8 @@ final class LibraryStore: ObservableObject {
         let dst = notebookDir(notebookId).appendingPathComponent(name)
         try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard (try? fm.copyItem(at: source, to: dst)) != nil else { return nil }
+        // Highlights and notes added in another app (kept as annotations) become part of the page.
+        PDFAnnotations.burnIn(dst)
         guard let doc = PDFDocuments.open(dst) else {
             try? fm.removeItem(at: dst)
             return nil

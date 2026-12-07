@@ -419,3 +419,71 @@ struct ImportSheet: View {
         }
     }
 }
+
+// MARK: - Showing the Add File sheet from anywhere
+
+/// Shows the Add File sheet on top of whatever is on screen. Files shared to Folio while a
+/// notebook is open used to be lost: the sheet belonged to the library, which the notebook covers.
+@MainActor
+enum ImportSheetHost {
+    private static weak var shown: UIViewController?
+    private static var urls: [URL] = []
+    private static var folderId: UUID?
+
+    static func show(urls new: [URL], folderId f: UUID?, store: LibraryStore,
+                     run: @escaping (ImportChoice) -> Void) {
+        guard !new.isEmpty else { return }
+        if let vc = shown, vc.presentingViewController != nil {
+            // Already asking about other files: these join them.
+            urls += new
+            vc.dismiss(animated: false) { present(store: store, run: run) }
+            return
+        }
+        urls = new
+        folderId = f
+        present(store: store, run: run)
+    }
+
+    private static func present(store: LibraryStore, run: @escaping (ImportChoice) -> Void) {
+        let plan = ImportPlan(urls: urls, folderId: folderId)
+        let sheet = ImportSheet(plan: plan,
+                                onImport: { choice in close { run(choice) } },
+                                onCancel: {
+                                    for u in plan.urls where u.path.contains("/FolioImport/") {
+                                        try? FileManager.default.removeItem(at: u.deletingLastPathComponent())
+                                    }
+                                    close {}
+                                })
+            .environmentObject(store)
+        let host = UIHostingController(rootView: AnyView(sheet))
+        host.modalPresentationStyle = .formSheet
+        host.isModalInPresentation = true
+        guard let top = UIApplication.topViewController() else {
+            // Nothing to show it from yet (the app is still starting): try again in a moment.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { present(store: store, run: run) }
+            return
+        }
+        shown = host
+        top.present(host, animated: true)
+    }
+
+    private static func close(_ then: @escaping () -> Void) {
+        let vc = shown
+        shown = nil
+        urls = []
+        if let vc { vc.dismiss(animated: true) { then() } } else { then() }
+    }
+
+    /// The outcome of an import, shown over whatever is on screen.
+    static func showResult(_ r: ImportResult, open: @escaping (Notebook) -> Void) {
+        let alert = UIAlertController(title: r.title, message: r.message, preferredStyle: .alert)
+        if r.made.count == 1, r.failed.isEmpty {
+            let nb = r.made[0]
+            alert.addAction(UIAlertAction(title: "Later", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in open(nb) })
+        } else {
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+        }
+        UIApplication.topViewController()?.present(alert, animated: true)
+    }
+}

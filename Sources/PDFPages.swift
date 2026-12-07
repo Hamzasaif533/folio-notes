@@ -1,5 +1,6 @@
 import UIKit
 import ImageIO
+import PDFKit
 import UniformTypeIdentifiers
 
 // MARK: Imported PDFs kept as PDFs
@@ -85,6 +86,35 @@ final class PDFBackground {
         ctx.setFillColor(PaperColor.darkImport.cgColor)
         ctx.fill(rect)
         ctx.restoreGState()
+    }
+}
+
+/// Highlights, notes, drawings and filled-in form fields added to a PDF in another app are kept
+/// as "annotations" on top of the page, which the page drawing doesn't show. Burning them into
+/// the pages when the PDF comes in makes them show everywhere (pages, covers, exports).
+enum PDFAnnotations {
+    /// Rewrites the PDF at `url` with its annotations drawn into the pages. Returns true if it did.
+    @discardableResult
+    static func burnIn(_ url: URL) -> Bool {
+        guard let doc = PDFDocument(url: url), !doc.isLocked else { return false }
+        let skip: Set<String> = ["Link", "Popup"]
+        var found = false
+        for i in 0..<doc.pageCount {
+            if let page = doc.page(at: i), page.annotations.contains(where: { !skip.contains($0.type ?? "") }) {
+                found = true
+                break
+            }
+        }
+        guard found else { return false }
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".pdf")
+        guard doc.write(to: tmp, withOptions: [.burnInAnnotationsOption: true]),
+              CGPDFDocument(tmp as CFURL)?.numberOfPages == doc.pageCount else {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+        _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmp)
+        PDFDocuments.forget(url)
+        return true
     }
 }
 

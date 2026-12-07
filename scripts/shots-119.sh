@@ -27,10 +27,7 @@ shot() {
 }
 
 shot "01-library"
-SHOT_WAIT=12 shot "06-snap-pages" -FolioOpenFirst -FolioSnap
-SHOT_WAIT=12 shot "12-more-menu-snap" -FolioOpenFirst -FolioSnap -FolioShowMore
-SHOT_WAIT=12 shot "12b-more-menu-nosnap" -FolioOpenFirst -FolioShowMore
-mkdir -p shots/crash
-cp ~/Library/Logs/DiagnosticReports/*Folio* shots/crash/ 2>/dev/null || true
-ls shots/crash
+SHOT_WAIT=12 shot "20-annotated-pdf" -FolioOpenTitle "Annotated PDF"
+SHOT_WAIT=12 shot "21-import-over-notebook" -FolioOpenFirst -FolioImportSheet
+SHOT_WAIT=10 shot "22-more-menu" -FolioOpenFirst -FolioShowMore
 ls -la shots

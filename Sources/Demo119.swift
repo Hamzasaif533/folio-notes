@@ -1,4 +1,5 @@
 import UIKit
+import PDFKit
 
 /// Demo content for the 1.19 screenshots (only used with -FolioDemo).
 extension DemoMode {
@@ -34,6 +35,9 @@ extension DemoMode {
                                           template: template, paper: paper)
             _ = store.insertPage(notebookId: nb.id, at: 1)
         }
+        if !store.notebooks.contains(where: { $0.title == "Annotated PDF" }), let url = annotatedPDF() {
+            _ = store.importPDFNotebook(title: "Annotated PDF", folderId: nil, url: url)
+        }
         let day: TimeInterval = 86400
         let today = Calendar.current.startOfDay(for: Date())
         func review(_ title: String, due: Date, reps: Int, interval: Double, count: Int) {
@@ -59,5 +63,35 @@ extension DemoMode {
             try? FileManager.default.removeItem(at: u)
             return (try? FileManager.default.copyItem(at: pdf, to: u)) != nil ? u : nil
         }
+    }
+
+    /// The sample PDF with a highlight, a typed note and a pen drawing added as annotations
+    /// (as another app or an AI would add them).
+    static func annotatedPDF() -> URL? {
+        guard let src = samplePDF(), let doc = PDFDocument(url: src), let page = doc.page(at: 0) else { return nil }
+        let b = page.bounds(for: .cropBox)
+        let hl = PDFAnnotation(bounds: CGRect(x: 60, y: b.height - 190, width: 380, height: 20), forType: .highlight, withProperties: nil)
+        hl.color = UIColor.yellow.withAlphaComponent(0.5)
+        page.addAnnotation(hl)
+        let note = PDFAnnotation(bounds: CGRect(x: 320, y: b.height - 120, width: 250, height: 50), forType: .freeText, withProperties: nil)
+        note.contents = "Claude: key idea here"
+        note.font = UIFont.boldSystemFont(ofSize: 16)
+        note.fontColor = .red
+        note.color = UIColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
+        page.addAnnotation(note)
+        let ink = PDFAnnotation(bounds: b, forType: .ink, withProperties: nil)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 60, y: b.height - 230))
+        path.addCurve(to: CGPoint(x: 440, y: b.height - 230), controlPoint1: CGPoint(x: 180, y: b.height - 260),
+                      controlPoint2: CGPoint(x: 320, y: b.height - 200))
+        ink.add(path)
+        ink.color = .blue
+        let border = PDFBorder()
+        border.lineWidth = 3
+        ink.border = border
+        page.addAnnotation(ink)
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("Annotated.pdf")
+        try? FileManager.default.removeItem(at: out)
+        return doc.write(to: out) ? out : nil
     }
 }

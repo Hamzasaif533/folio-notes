@@ -19,8 +19,15 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // So the system asks this screen (and gets "none") about its editing gestures.
-        if view.window?.folioFirstResponder == nil { becomeFirstResponder() }
+        claimEditingGestures()
+    }
+
+    /// So the system asks this screen (and gets "none") about its two- and three-finger gestures.
+    /// A sheet, popover or menu closing leaves nothing in charge, and iPadOS's own undo came back;
+    /// so this is claimed again whenever the page is touched or the editor changes.
+    func claimEditingGestures() {
+        guard let w = view.window, w.folioFirstResponder == nil, presentedViewController == nil else { return }
+        becomeFirstResponder()
     }
 
     var tool: InkTool = .none
@@ -103,6 +110,10 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
         textTap.delegate = self
         textTap.isEnabled = false
         view.addGestureRecognizer(textTap)
+
+        // Any touch on the page takes back the two- and three-finger gestures from iPadOS.
+        let watcher = TouchWatcher { [weak self] in self?.claimEditingGestures() }
+        view.addGestureRecognizer(watcher)
 
         // Two-finger tap undoes, three-finger tap redoes (fingers only).
         for (g, n) in [(undoTap, 2), (redoTap, 3), (focusTap, 4), (splitTap, 5)] {
@@ -724,6 +735,22 @@ final class LaserOverlay: UIView {
         glow.path = path.cgPath
         core.path = path.cgPath
         CATransaction.commit()
+    }
+}
+
+/// Never recognises anything: it only says when a touch lands, and steps aside at once.
+final class TouchWatcher: UIGestureRecognizer {
+    private let onTouch: () -> Void
+    init(onTouch: @escaping () -> Void) {
+        self.onTouch = onTouch
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouch()
+        state = .failed
     }
 }
 

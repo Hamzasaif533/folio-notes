@@ -446,7 +446,6 @@ struct NotesGridView: View {
     @State private var importing: String?
     @State private var importResult: ImportResult?
     /// Files waiting for the Add File sheet (where they go, what they're called).
-    @State private var importPlan: ImportPlan?
     @State private var showSettings = false
     @ObservedObject private var textIndex = PDFTextIndex.shared
 
@@ -637,20 +636,6 @@ struct NotesGridView: View {
                 }
             }
         }
-        .sheet(item: $importPlan) { plan in
-            ImportSheet(plan: plan,
-                        onImport: { choice in
-                            importPlan = nil
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { runImport(choice) }
-                        },
-                        onCancel: {
-                            for u in plan.urls where u.path.contains("/FolioImport/") {
-                                try? FileManager.default.removeItem(at: u.deletingLastPathComponent())
-                            }
-                            importPlan = nil
-                        })
-                .environmentObject(store)
-        }
         .alert(item: $importResult) { r in
             if r.made.count == 1, r.failed.isEmpty {
                 let nb = r.made[0]
@@ -729,12 +714,8 @@ struct NotesGridView: View {
 
     /// Files coming in: first ask what to call them and where they go.
     private func importFiles(_ urls: [URL], openSingle: Bool) {
-        guard !urls.isEmpty else { return }
-        if importPlan != nil {
-            // Already asking about other files: these join them.
-            importPlan = ImportPlan(urls: importPlan!.urls + urls, folderId: importPlan!.folderId)
-        } else {
-            importPlan = ImportPlan(urls: urls, folderId: currentFolderId)
+        ImportSheetHost.show(urls: urls, folderId: currentFolderId, store: store) { choice in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { runImport(choice) }
         }
     }
 
@@ -749,7 +730,7 @@ struct NotesGridView: View {
                 let nb = r.made[0]
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onOpen(nb) }
             } else {
-                importResult = r
+                ImportSheetHost.showResult(r) { onOpen($0) }
             }
         }
     }

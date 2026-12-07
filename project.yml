@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.19.2"
-    CURRENT_PROJECT_VERSION: "25"
+    MARKETING_VERSION: "1.19.3"
+    CURRENT_PROJECT_VERSION: "26"
 targets:
   Folio:
     type: application
