@@ -543,6 +543,7 @@ private struct WhatsNewView: View {
         ("doc.plaintext", "Hide the paper: turn off the lines, PDF or picture under your writing (Layers › Show Paper)."),
         ("eyeglasses", "Reading mode opens full screen."),
         ("square.and.arrow.up", "PDFs and page pictures leave out hidden layers."),
+        ("app.badge", "A new black-and-white glass icon. With the Clear home screen look on, it turns see-through like the system apps."),
     ]
     private let previous: [(String, String)] = [
         ("calendar.badge.clock", "Review: Folio tells you when to go over a notebook again (spaced repetition). Find it in a notebook's More menu, or the Review list in the library."),
