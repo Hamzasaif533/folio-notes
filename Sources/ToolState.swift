@@ -53,6 +53,8 @@ enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable {
     case timer
     // Added in 1.12.
     case browser, calculator
+    // Added in 1.20.
+    case layers
 
     var id: String { rawValue }
 
@@ -85,6 +87,7 @@ enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable {
         case .timer: return "Pomodoro Timer"
         case .browser: return "Browser"
         case .calculator: return "Calculator"
+        case .layers: return "Layers"
         }
     }
 
@@ -115,6 +118,7 @@ enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable {
         case .timer: return "timer"
         case .browser: return "safari"
         case .calculator: return "plus.forwardslash.minus"
+        case .layers: return "square.3.layers.3d"
         }
     }
 
@@ -145,6 +149,7 @@ enum ToolbarItemKind: String, Codable, CaseIterable, Identifiable {
         case .timer: return "Focus in 25-minute sessions with short breaks in between."
         case .browser: return "Look something up in a small web browser that floats over your notes."
         case .calculator: return "A calculator, without leaving your notes."
+        case .layers: return "Write on separate layers: show, hide, lock or fade each one, and hide the paper under your notes."
         }
     }
 

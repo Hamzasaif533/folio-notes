@@ -266,10 +266,26 @@ final class PageView: UIView {
                     s.lineWidth = l.lineWidth
                 }
                 layer.insertSublayer(s, at: 0)
+                s.isHidden = plainPaper
                 return s
             }
         }
         CATransaction.commit()
+    }
+
+    /// Layers › Paper hidden: only the plain paper colour shows under the writing.
+    var plainPaper = false {
+        didSet {
+            guard plainPaper != oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for l in templateLayers { l.isHidden = plainPaper }
+            CATransaction.commit()
+            let a: CGFloat = plainPaper ? 0 : 1
+            backgroundView.alpha = a
+            pdfView.alpha = a
+            pdfPreview.alpha = a
+        }
     }
 
     /// Its size changed while it was off screen; it lays itself out again when it comes near.
@@ -440,6 +456,9 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         pv.dark = notebook.isDarkPages
         pv.ink.setSize(pv.unitSize)
         wireInk(pv.ink)
+        configureLayers(pv.under)
+        configureLayers(pv.over)
+        pv.plainPaper = layers.hideBackground
         let lib = self.store
         pv.model.imageLoader = { [weak lib] name in lib?.loadImageAsset(name, notebookId: nbId) }
         pv.model.onSave = { [weak self, weak pv] items in
@@ -488,7 +507,10 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     /// What's on page `i`, whether or not it's loaded.
     private func content(at i: Int) -> PageContent {
         let pv = pageViews[i]
-        return pv.isLoaded ? pv.content : storedContent(pv.pageId, extent: pv.extent)
+        var c = pv.isLoaded ? pv.content : storedContent(pv.pageId, extent: pv.extent)
+        c.look = layers.look
+        c.plainPaper = layers.hideBackground
+        return c
     }
 
     // MARK: Double-tap to fit
@@ -999,6 +1021,50 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private var canvasEnabled = true
 
     private var allInk: [InkCanvasView] { pageViews.map(\.ink) + (zoomBox.map { [$0.ink] } ?? []) }
+    override var allInkViews: [InkCanvasView] { allInk }
+
+    override func layersChanged() {
+        for pv in pageViews { pv.plainPaper = layers.hideBackground }
+        clearThumbs()
+        thumbTicker.bump()
+    }
+
+    /// Deleting a layer: its writing and objects go from every page (loaded or not).
+    override func removeLayerContent(_ layer: UInt8) {
+        saveAll()
+        undo.removeAllActions()
+        let nbId = notebook.id
+        for pv in pageViews {
+            if pv.isLoaded {
+                var d = pv.ink.drawing
+                let before = d.strokes.count
+                d.strokes.removeAll { $0.layer == layer }
+                if d.strokes.count != before {
+                    pv.ink.clearSelection()
+                    pv.ink.setDrawing(d)
+                    store.saveDrawing(d, notebookId: nbId, pageId: pv.pageId)
+                }
+                if pv.model.items.contains(where: { ($0.layer ?? 0) == layer }) {
+                    pv.model.items.removeAll { ($0.layer ?? 0) == layer }
+                    pv.model.save()
+                    pv.model.reloadLayers()
+                }
+            } else {
+                var d = store.loadDrawing(notebookId: nbId, pageId: pv.pageId)
+                let before = d.strokes.count
+                d.strokes.removeAll { $0.layer == layer }
+                if d.strokes.count != before { store.saveDrawing(d, notebookId: nbId, pageId: pv.pageId) }
+                var items = store.loadElements(notebookId: nbId, pageId: pv.pageId)
+                if items.contains(where: { ($0.layer ?? 0) == layer }) {
+                    items.removeAll { ($0.layer ?? 0) == layer }
+                    store.saveElements(items, notebookId: nbId, pageId: pv.pageId)
+                }
+            }
+            thumbStale(pv.pageId)
+        }
+        if let box = zoomBox, let page = pageViews.first(where: { $0 === box.page }) { box.ink.setDrawing(page.ink.drawing) }
+        thumbTicker.bump()
+    }
 
     override func applyTool() {
         for ink in allInk { ink.tool = tool }
@@ -1353,20 +1419,26 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             return pv.isLoaded ? .ready(pv.content) : .file(pv.pageId, pv.extent)
         }
         let store = self.store, nbId = notebook.id, spacing = notebook.spacing
+        let look = layers.look, plain = layers.hideBackground
         let total = sources.count
         PDFExporter.exportInBackground(
             title: title, template: notebook.template, paper: notebook.paper, count: total,
             page: { i in
+                var c: PageContent
                 switch sources[i] {
-                case .ready(let c): return c
+                case .ready(let ready): c = ready
                 case .file(let id, let extent):
-                    return PageContent(drawing: store.loadDrawingFromDisk(notebookId: nbId, pageId: id),
-                                       elements: store.loadElements(notebookId: nbId, pageId: id),
-                                       background: store.loadBackground(notebookId: nbId, pageId: id),
-                                       extent: extent,
-                                       pdf: store.loadPDF(notebookId: nbId, pageId: id),
-                                       spacing: spacing)
+                    c = PageContent(drawing: store.loadDrawingFromDisk(notebookId: nbId, pageId: id),
+                                    elements: store.loadElements(notebookId: nbId, pageId: id),
+                                    background: store.loadBackground(notebookId: nbId, pageId: id),
+                                    extent: extent,
+                                    pdf: store.loadPDF(notebookId: nbId, pageId: id),
+                                    spacing: spacing)
                 }
+                // Only the layers you can see go into the PDF.
+                c.look = look
+                c.plainPaper = plain
+                return c
             },
             imageLoader: imageLoader,
             progress: { n in progress(n, total) },

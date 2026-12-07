@@ -126,6 +126,23 @@ final class InkCanvasView: UIView {
     /// Highlights tint the paper (multiply) only on light paper.
     private var multipliesHighlights: Bool { !darkPaper && !darkSurface }
 
+    // MARK: Layers
+
+    /// The layer new writing goes on; the erasers, the lasso and Scribble to Erase only touch it.
+    var activeLayer: UInt8 = 0
+    /// How the notebook's layers are shown (order, hidden, see-through).
+    var look = LayerLook() {
+        didSet {
+            guard look != oldValue else { return }
+            publish()
+            setNeedsDisplay()
+        }
+    }
+    /// The layer being written on is hidden or locked: nothing can be written or erased.
+    var layerBlocked = false
+    /// Someone tried to write on a hidden or locked layer.
+    var onLayerBlocked: (() -> Void)?
+
     var tool: InkTool = .none {
         didSet { if tool != oldValue { clearSelection(); eraserRing.isHidden = true; loopCandidate = nil } }
     }
@@ -245,11 +262,12 @@ final class InkCanvasView: UIView {
     }
 
     private func publish() {
+        let shown = look.strokes(drawing.strokes)
         renderLock.lock()
-        renderStrokes = drawing.strokes
+        renderStrokes = shown
         renderHidden = selection?.ids ?? []
         renderLock.unlock()
-        highlights?.update(strokes: drawing.strokes, hidden: selection?.ids ?? [], dark: darkPaper, multiply: multipliesHighlights)
+        highlights?.update(strokes: shown, hidden: selection?.ids ?? [], dark: darkPaper, multiply: multipliesHighlights)
     }
 
     private func invalidate(_ r: CGRect) {
@@ -320,6 +338,10 @@ final class InkCanvasView: UIView {
         }
         guard canWrite(t) else { return }
         if t.type == .direct, (event?.allTouches?.filter { $0.type == .direct }.count ?? 0) > 1 { return }
+        if layerBlocked, tool != .none {
+            onLayerBlocked?()
+            return
+        }
 
         switch tool {
         case .pen(let pen):
@@ -604,6 +626,8 @@ final class InkCanvasView: UIView {
 
     /// Adds a finished stroke to the page.
     private func commit(_ stroke: InkStroke, pen: InkPen) {
+        var stroke = stroke
+        stroke.layer = activeLayer
         let before = drawing
         drawing.strokes.append(stroke)
         publish()
@@ -779,7 +803,7 @@ final class InkCanvasView: UIView {
     /// Strokes that are mostly inside the loop.
     private func strokeIDs(inside poly: CGPath, excluding skip: UUID?) -> Set<UUID> {
         var ids: Set<UUID> = []
-        for s in drawing.strokes where s.id != skip && poly.boundingBoxOfPath.intersects(s.bounds) {
+        for s in drawing.strokes where s.id != skip && s.layer == activeLayer && poly.boundingBoxOfPath.intersects(s.bounds) {
             let step = max(1, s.points.count / 40)
             var inside = 0, total = 0
             var i = 0
@@ -806,7 +830,7 @@ final class InkCanvasView: UIView {
         let dense = InkRenderer.densify(pts.map { InkPoint($0, w: pen.width) }, spacing: max(r * 0.8, 1)).map(\.cg)
         let area = b.insetBy(dx: -r, dy: -r)
         var hit: [InkStroke] = []
-        for s in drawing.strokes where s.bounds.intersects(area) {
+        for s in drawing.strokes where s.layer == activeLayer && s.bounds.intersects(area) {
             // Only ink that the scribble mostly covers, so writing next to words never erases them.
             let inter = s.bounds.intersection(area)
             let cover = (inter.width * inter.height) / max(s.bounds.width * s.bounds.height, 0.01)
@@ -954,7 +978,7 @@ final class InkCanvasView: UIView {
         var out: [InkStroke] = []
         out.reserveCapacity(drawing.strokes.count)
         for s in drawing.strokes {
-            guard s.bounds.intersects(area) else { out.append(s); continue }
+            guard s.layer == activeLayer, s.bounds.intersects(area) else { out.append(s); continue }
             if precise {
                 let pieces = Self.cut(s, samples: samples, radius: r)
                 if let pieces {
@@ -1011,7 +1035,11 @@ final class InkCanvasView: UIView {
                 runs[runs.count - 1].append(p)
             }
         }
-        return runs.filter { $0.count > 1 }.map { InkStroke(style: s.style, color: s.color, points: $0, tip: s.tip) }
+        return runs.filter { $0.count > 1 }.map {
+            var piece = InkStroke(style: s.style, color: s.color, points: $0, tip: s.tip)
+            piece.layer = s.layer
+            return piece
+        }
     }
 
     private static func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
@@ -1052,7 +1080,7 @@ final class InkCanvasView: UIView {
         poly.closeSubpath()
         // A stroke is picked when most of it is inside the loop.
         var ids: Set<UUID> = []
-        for s in drawing.strokes where poly.boundingBoxOfPath.intersects(s.bounds) {
+        for s in drawing.strokes where s.layer == activeLayer && poly.boundingBoxOfPath.intersects(s.bounds) {
             let step = max(1, s.points.count / 40)
             var inside = 0, total = 0
             var i = 0

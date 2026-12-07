@@ -46,6 +46,8 @@ struct PageElement: Codable, Identifiable, Hashable {
     var lineWidth: CGFloat? = nil
     // Added in 1.12: the part of a picture that shows, as x, y, width, height, each 0…1 of the picture.
     var crop: [CGFloat]? = nil
+    // Added in 1.20: the notebook layer it's on (nil = the first layer).
+    var layer: UInt8? = nil
 
     /// The shown part of the picture (0…1), the whole picture when it isn't cropped.
     var cropRect: CGRect {
@@ -212,6 +214,26 @@ enum PaperColor: String, Codable, CaseIterable, Identifiable {
 /// Spaced repetition for one notebook: each time you go over it you say how well you remembered
 /// it, and the gap until the next review grows (1 day, 3 days, about a week, then weeks and months).
 /// The same idea as Anki's: a notebook you find hard comes back sooner.
+/// One of a notebook's layers. Writing and objects carry the layer's id.
+struct NoteLayer: Codable, Hashable, Identifiable {
+    var id: UInt8
+    var name: String
+    var visible = true
+    var locked = false
+    var opacity: Double = 1
+
+    init(id: UInt8, name: String) { self.id = id; self.name = name }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UInt8.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Layer"
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
+    }
+}
+
 struct ReviewState: Codable, Hashable {
     var reps = 0
     /// Days until the next review, as last set.
@@ -334,6 +356,30 @@ struct Notebook: Identifiable, Codable, Hashable {
     var done: Bool? = nil
     // Added in 1.19: when to go over it again (spaced repetition); nil when it isn't scheduled.
     var review: ReviewState? = nil
+    // Added in 1.20: layers (nil = one layer), the layer being written on, and the paper hidden.
+    var layers: [NoteLayer]? = nil
+    var activeLayer: UInt8? = nil
+    var backgroundHidden: Bool? = nil
+
+    /// The notebook's layers, bottom first (a notebook without layers has one).
+    var layerList: [NoteLayer] {
+        get { (layers?.isEmpty ?? true) ? [NoteLayer(id: 0, name: "Layer 1")] : layers! }
+        set { layers = newValue.count == 1 && newValue[0] == NoteLayer(id: 0, name: "Layer 1") ? nil : newValue }
+    }
+    /// The layer new writing goes on.
+    var currentLayer: NoteLayer {
+        let list = layerList
+        return list.first { $0.id == (activeLayer ?? 0) } ?? list[list.count - 1]
+    }
+    var layerLook: LayerLook {
+        let list = layerList
+        var look = LayerLook(order: list.map(\.id))
+        for l in list {
+            if !l.visible { look.hidden.insert(l.id) }
+            if l.opacity < 0.999 { look.alpha[l.id] = Float(l.opacity) }
+        }
+        return look
+    }
 
     var isStarred: Bool { starred ?? false }
     var spacing: CGFloat { CGFloat(lineSpacing ?? 1) }

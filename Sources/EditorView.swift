@@ -62,6 +62,7 @@ struct SurfaceHost: UIViewControllerRepresentable {
     let tapeWidth: CGFloat
     let inputMode: DrawingInput
     let ruler: Bool
+    var layers = DrawingSurfaceController.LayerState()
     let controller: EditorController
 
     func makeUIViewController(context: Context) -> DrawingSurfaceController {
@@ -132,6 +133,7 @@ struct SurfaceHost: UIViewControllerRepresentable {
         vc.tapeColorHex = tapeColor
         vc.tapeWidth = tapeWidth
         vc.setMode(tool: editorTool, feel: feel, readOnly: readOnly)
+        vc.setLayers(layers)
         if vc.zoomLocked != controller.zoomLocked { vc.zoomLocked = controller.zoomLocked }
         (vc as? PagesViewController)?.setLayout(layout)
         // After a sheet or menu closes, take back the two- and three-finger gestures.
@@ -213,6 +215,7 @@ struct EditorView: View {
     @AppStorage("folio.pageLayout") private var pageLayout: PageLayout = PageLayout.saved
     @State private var showToolSettings = false
     @State private var screenshotMode = false
+    @State private var showLayers = false
     @AppStorage("folio.lassoHints") private var lassoHints = 0
     @AppStorage("folio.snapPages") private var snapPagesOn = false
     @State private var screenshot: ScreenshotImage?
@@ -287,6 +290,19 @@ struct EditorView: View {
         return pages.indices.contains(controller.pageIndex) ? pages[controller.pageIndex] : nil
     }
 
+    /// The notebook's layers, as the page needs them.
+    private var layerState: DrawingSurfaceController.LayerState {
+        let nb = currentNotebook
+        let cur = nb.currentLayer
+        var st = DrawingSurfaceController.LayerState()
+        st.look = nb.layerLook
+        st.active = cur.id
+        st.blocked = !cur.visible || cur.locked
+        st.blockedReason = cur.locked ? "“\(cur.name)” is locked" : "“\(cur.name)” is hidden: show it to write on it"
+        st.hideBackground = !isCanvas && (nb.backgroundHidden ?? false)
+        return st
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
@@ -294,7 +310,8 @@ struct EditorView: View {
                             feel: tools.pen.inkFeel, readOnly: readOnly, layout: pageLayout,
                             textColor: tools.textColorHex, textSize: tools.textSize,
                             tapeColor: tools.tapeColorHex, tapeWidth: tools.tapeWidth,
-                            inputMode: tools.inputMode, ruler: tools.rulerActive, controller: controller)
+                            inputMode: tools.inputMode, ruler: tools.rulerActive, layers: layerState,
+                            controller: controller)
                     .ignoresSafeArea()
 
                 if screenshotMode {
@@ -396,6 +413,12 @@ struct EditorView: View {
         .animation(.easeOut(duration: 0.25), value: toast)
         .sheet(item: $shareItem) { item in
             ActivityView(items: [item.url])
+        }
+        .sheet(isPresented: $showLayers) {
+            LayersPanel(notebookId: notebook.id, isCanvas: isCanvas,
+                        onDeleteLayer: { id in controller.surface?.removeLayerContent(id) },
+                        onDone: { showLayers = false })
+                .environmentObject(store)
         }
         .sheet(item: $screenshot) { shot in
             ScreenshotPanel(image: shot.image, canAddToPage: !readOnly, onAddToPage: {
@@ -609,6 +632,12 @@ struct EditorView: View {
                         }
                         .buttonStyle(PressableStyle())
                         .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topLeading)))
+                    }
+                    // Which layer you're writing on, once the notebook has layers.
+                    if currentNotebook.layers != nil || currentNotebook.backgroundHidden == true {
+                        LayerChip(layer: currentNotebook.currentLayer,
+                                  paperHidden: currentNotebook.backgroundHidden == true) { showLayers = true }
+                            .transition(.opacity)
                     }
                 }
                 Spacer()
@@ -877,6 +906,7 @@ struct EditorView: View {
                              zoomBoxOn: controller.zoomBoxOpen,
                              readOnly: readOnly,
                              reviewDetail: currentNotebook.review.map { ReviewState.dueText($0.due) },
+                             layersDetail: currentNotebook.layers == nil ? nil : currentNotebook.currentLayer.name,
                              layout: $pageLayout,
                              inputMode: $tools.inputMode,
                              toolsDock: Binding(get: { toolsDock }, set: { d in withAnimation(.spring) { dockRaw = d.rawValue; toolsPlaceRaw = "" } }),
@@ -988,6 +1018,8 @@ struct EditorView: View {
                 extraAction(item, on: tools.rulerActive) { tools.rulerActive.toggle() }
             case .readOnly:
                 extraAction(item, on: readOnly) { perform(.readOnly) }
+            case .layers:
+                extraAction(item, on: showLayers) { perform(.layers) }
             case .zoomBox:
                 extraAction(item, on: controller.zoomBoxOpen) { perform(.zoomBox) }
             case .viewMode:
@@ -1603,7 +1635,11 @@ struct EditorView: View {
         case .readOnly:
             closeMenus()
             readOnly.toggle()
+            // Reading mode is full screen; editing brings the bars back.
+            focusMode = readOnly
             showToast(readOnly ? "Reading mode: the Pencil scrolls" : "Editing")
+        case .layers:
+            closeMenus { showLayers = true }
         case .info:
             closeMenus { showInfo = true }
         case .review:
@@ -1785,6 +1821,8 @@ struct EditorView: View {
         if DemoMode.zoomBox { after(1.2) { perform(.zoomBox) } }
         if DemoMode.addSpace { after(1.2) { openAddSpace() } }
         if DemoMode.reviewPanel { after(1.5) { showReview = true } }
+        if DemoMode.layersPanel { after(1.5) { showLayers = true } }
+        if DemoMode.reading { after(1.2) { perform(.readOnly) } }
         if DemoMode.lassoMenu { tools.tool = .lasso; after(1.5) { showToolSettings = true } }
         if DemoMode.screenshotMode { tools.tool = .lasso; after(1.5) { screenshotMode = true } }
         if DemoMode.screenshotPanel {

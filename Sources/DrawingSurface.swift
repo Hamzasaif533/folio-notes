@@ -178,6 +178,50 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
     /// The object layers (under the ink, over the ink) at a point in `view`.
     func objectLayers(at point: CGPoint) -> (under: ElementsLayer, over: ElementsLayer)? { nil }
     var allObjectLayers: [ElementsLayer] { [] }
+    /// Every ink view (each page, the zoom box, the canvas).
+    var allInkViews: [InkCanvasView] { [] }
+
+    // MARK: Layers
+
+    /// The notebook's layers as they're shown and written on now.
+    struct LayerState: Equatable {
+        var look = LayerLook()
+        var active: UInt8 = 0
+        /// The layer being written on is hidden or locked.
+        var blocked = false
+        var blockedReason = ""
+        /// Hide the template, PDF or picture under the writing.
+        var hideBackground = false
+    }
+    private(set) var layers = LayerState()
+
+    func setLayers(_ s: LayerState) {
+        guard s != layers else { return }
+        layers = s
+        for ink in allInkViews { configureLayers(ink) }
+        for l in allObjectLayers { configureLayers(l) }
+        layersChanged()
+    }
+
+    func configureLayers(_ ink: InkCanvasView) {
+        ink.look = layers.look
+        ink.activeLayer = layers.active
+        ink.layerBlocked = layers.blocked
+        if layers.blocked { ink.clearSelection() }
+    }
+
+    func configureLayers(_ l: ElementsLayer) {
+        l.activeLayer = layers.active
+        l.layerLocked = layers.blocked
+        l.model.newLayer = layers.active
+        l.look = layers.look
+    }
+
+    /// Subclasses redraw what depends on the layers (the paper, page pictures).
+    func layersChanged() {}
+
+    /// Takes a layer's writing and objects off every page (deleting the layer).
+    func removeLayerContent(_ layer: UInt8) {}
 
     // MARK: Tools
 
@@ -363,6 +407,11 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
         ink.rulerSnap = { [weak self] canvas, p in self?.rulerProjection(canvas, start: p) }
         ink.tool = tool
         ink.fingerDraws = fingerDraws
+        ink.onLayerBlocked = { [weak self] in
+            guard let self else { return }
+            self.onMessage?(self.layers.blockedReason)
+        }
+        configureLayers(ink)
     }
 
     /// The eraser also rubs out tape lying over the ink.

@@ -143,6 +143,8 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
         ink.highlights = marks
         ink.setDrawing(drawing)
         wireInk(ink)
+        configureLayers(underLayer)
+        configureLayers(overLayer)
         scroller.addSubview(ink)
         scroller.contentSize = extent
         view.addSubview(scroller)
@@ -265,6 +267,22 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
     }
 
     override var allObjectLayers: [ElementsLayer] { [underLayer, overLayer] }
+    override var allInkViews: [InkCanvasView] { [ink] }
+
+    override func removeLayerContent(_ layer: UInt8) {
+        saveAll()
+        undo.removeAllActions()
+        var d = ink.drawing
+        d.strokes.removeAll { $0.layer == layer }
+        ink.clearSelection()
+        ink.setDrawing(d)
+        _ = inkChanged(ink, to: d)
+        if model.items.contains(where: { ($0.layer ?? 0) == layer }) {
+            model.items.removeAll { ($0.layer ?? 0) == layer }
+            model.save()
+            model.reloadLayers()
+        }
+    }
 
     // MARK: Saving
 
@@ -326,10 +344,13 @@ final class CanvasViewController: DrawingSurfaceController, UIScrollViewDelegate
     /// The written area (ink and objects, plus a margin) for PDF export.
     func drawingForExport() -> (InkDrawing, [PageElement], CGRect) {
         saveAll()
-        var b = ink.drawing.bounds
-        for e in model.items { b = b.isNull ? e.frame : b.union(e.frame) }
+        // Only the layers you can see.
+        let drawing = InkDrawing(strokes: layers.look.strokes(ink.drawing.strokes))
+        let items = layers.look.elements(model.items)
+        var b = drawing.bounds
+        for e in items { b = b.isNull ? e.frame : b.union(e.frame) }
         let rect = (b.isNull || b.isEmpty) ? CGRect(x: 0, y: 0, width: 800, height: 1131) : b.insetBy(dx: -40, dy: -40)
-        return (ink.drawing, model.items, rect)
+        return (drawing, items, rect)
     }
 
     var imageLoader: (String) -> UIImage? {

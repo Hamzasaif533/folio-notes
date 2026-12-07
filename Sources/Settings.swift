@@ -539,6 +539,12 @@ struct LibrarySettingsView: View {
 
 private struct WhatsNewView: View {
     private let latest: [(String, String)] = [
+        ("square.3.layers.3d", "Layers: write on separate layers, and show, hide, lock or fade each one. Tap the layer chip, or ••• › Layers. The eraser and lasso only touch the layer you're on."),
+        ("doc.plaintext", "Hide the paper: turn off the lines, PDF or picture under your writing (Layers › Show Paper)."),
+        ("eyeglasses", "Reading mode opens full screen."),
+        ("square.and.arrow.up", "PDFs and page pictures leave out hidden layers."),
+    ]
+    private let previous: [(String, String)] = [
         ("calendar.badge.clock", "Review: Folio tells you when to go over a notebook again (spaced repetition). Find it in a notebook's More menu, or the Review list in the library."),
         ("square.grid.3x3", "New templates: Engineering Grid, Drawing Sheet, Isometric, Weekly Planner, 2026–27 Planner, To-Do List and Music, plus Blueprint and Green paper."),
         ("rectangle.split.1x2", "Snap to Pages (in a notebook's ••• menu): scroll freely, and when it stops the nearest page settles in the middle of the screen."),
@@ -550,13 +556,6 @@ private struct WhatsNewView: View {
         ("hand.tap", "1.19.3: two- and three-finger taps no longer trigger iPadOS's own undo after a menu or sheet closes."),
         ("square.and.arrow.down", "1.19.3: files shared to Folio (from Google Drive, say) arrive even while a notebook is open."),
         ("highlighter", "1.19.3: highlights, notes and drawings added to a PDF in another app (or by an AI) now show on its pages."),
-    ]
-    private let previous: [(String, String)] = [
-        ("mic", "Record with your notes: the writing you made lights up as it plays, and tapping your writing plays what was said then."),
-        ("square.and.arrow.up", "PDF export runs in the background with a progress bar, one page at a time."),
-        ("speedometer", "Smoother writing and pages panel: ink saves and page pictures are made in the background, using less memory."),
-        ("highlighter", "Highlights sit under the text in the zoom box and the canvas too, and show properly on Dark paper."),
-        ("externaldrive", "Backups skip days with no changes, and the copy kept before a restore can't be cleared by iOS."),
     ]
     private let items: [(String, String)] = [
         ("leaf", "Battery Saver: dims the screen, plain bars, no animations, fewer pages loaded. Plus a battery meter."),
@@ -571,12 +570,12 @@ private struct WhatsNewView: View {
 
     var body: some View {
         List {
-            Section("1.19") {
+            Section("1.20") {
                 ForEach(latest.indices, id: \.self) { i in
                     Label(latest[i].1, systemImage: latest[i].0)
                 }
             }
-            Section("1.18") {
+            Section("1.19") {
                 ForEach(previous.indices, id: \.self) { i in
                     Label(previous[i].1, systemImage: previous[i].0)
                 }

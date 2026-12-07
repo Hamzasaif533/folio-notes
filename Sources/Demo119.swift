@@ -11,6 +11,8 @@ extension DemoMode {
     static var screenshotMode: Bool { args119.contains("-FolioShotMode") }
     static var lassoMenu: Bool { args119.contains("-FolioLassoMenu") }
     static var snap: Bool { args119.contains("-FolioSnap") }
+    static var layersPanel: Bool { args119.contains("-FolioLayers") }
+    static var reading: Bool { args119.contains("-FolioReading") }
 
     /// One notebook per new template and paper, and some notebooks being reviewed.
     @MainActor
@@ -38,6 +40,7 @@ extension DemoMode {
         if !store.notebooks.contains(where: { $0.title == "Annotated PDF" }), let url = annotatedPDF() {
             _ = store.importPDFNotebook(title: "Annotated PDF", folderId: nil, url: url)
         }
+        seedLayers(store)
         let day: TimeInterval = 86400
         let today = Calendar.current.startOfDay(for: Date())
         func review(_ title: String, due: Date, reps: Int, interval: Double, count: Int) {
@@ -93,5 +96,46 @@ extension DemoMode {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("Annotated.pdf")
         try? FileManager.default.removeItem(at: out)
         return doc.write(to: out) ? out : nil
+    }
+
+    /// A notebook with three layers: the lecture, my notes (faded a little) and hidden answers.
+    @MainActor
+    static func seedLayers(_ store: LibraryStore) {
+        guard !store.notebooks.contains(where: { $0.title == "Layers Demo" }) else { return }
+        let nb = store.createNotebook(title: "Layers Demo", folderId: nil,
+                                      cover: CoverStyle(paletteIndex: 4, pattern: .plain),
+                                      template: .ruled, paper: .white)
+        func line(_ y: CGFloat, from x0: CGFloat, to x1: CGFloat, hex: String, layer: UInt8, w: Float = 3) -> InkStroke {
+            let pts = (0...40).map { i -> InkPoint in
+                let t = CGFloat(i) / 40
+                let x = x0 + (x1 - x0) * t
+                return InkPoint(x: Float(x), y: Float(y + sin(t * 12) * 6), w: w)
+            }
+            var s = InkStroke(style: .ballpoint, color: InkColor(UIColor(hex: hex)), points: pts)
+            s.layer = layer
+            return s
+        }
+        var strokes: [InkStroke] = []
+        for i in 0..<6 { strokes.append(line(200 + CGFloat(i) * 64, from: 90, to: 640, hex: "#1C1C1E", layer: 0)) }
+        for i in 0..<3 { strokes.append(line(232 + CGFloat(i) * 128, from: 300, to: 700, hex: "#2F6FDE", layer: 1, w: 4)) }
+        for i in 0..<4 { strokes.append(line(700 + CGFloat(i) * 64, from: 90, to: 520, hex: "#E53935", layer: 2, w: 4)) }
+        store.saveDrawing(InkDrawing(strokes: strokes), notebookId: nb.id, pageId: nb.pages[0])
+        var title = PageElement(kind: .text, x: 90, y: 110, w: 500, h: 44, text: "Lecture 5: Antennas",
+                                colorHex: "#1C1C1E", fontSize: 30)
+        title.layer = 0
+        var answer = PageElement(kind: .text, x: 90, y: 640, w: 500, h: 40, text: "Answers (hidden layer)",
+                                 colorHex: "#E53935", fontSize: 24)
+        answer.layer = 2
+        store.saveElements([title, answer], notebookId: nb.id, pageId: nb.pages[0])
+        guard var n = store.notebook(nb.id) else { return }
+        var lecture = NoteLayer(id: 0, name: "Lecture")
+        lecture.locked = true
+        var mine = NoteLayer(id: 1, name: "My notes")
+        mine.opacity = 0.7
+        var answers = NoteLayer(id: 2, name: "Answers")
+        answers.visible = false
+        n.layers = [lecture, mine, answers]
+        n.activeLayer = 1
+        store.updateNotebook(n)
     }
 }

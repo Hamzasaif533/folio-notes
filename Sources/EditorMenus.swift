@@ -8,7 +8,7 @@ enum EditorAction {
     case sharePDF, sharePNG, savePhoto, goToPage, bookmark, outline, duplicatePage, deletePage
     case zoomBox, readOnly, info, customizeToolbar, clearCanvas, background
     case tool(EditorTool), allNotes, search
-    case splitScreen, addSpace, review
+    case splitScreen, addSpace, review, layers
 }
 
 // MARK: - Dark menu building blocks (Noteshelf-style)
@@ -274,6 +274,8 @@ struct MoreMenu: View {
     let readOnly: Bool
     /// When the notebook is next due for review ("Review today"), or nil when it isn't scheduled.
     var reviewDetail: String? = nil
+    /// The layer being written on, or nil when the notebook has one layer.
+    var layersDetail: String? = nil
     @Binding var layout: PageLayout
     @Binding var inputMode: DrawingInput
     @Binding var toolsDock: ToolbarDock
@@ -325,6 +327,7 @@ struct MoreMenu: View {
                         MenuRow(icon: "rectangle.and.text.magnifyingglass", title: "Zoom Box", on: zoomBoxOn) { onAction(.zoomBox) }
                     }
                     MenuRow(icon: "calendar.badge.clock", title: "Review", detail: reviewDetail ?? "Off", chevron: true) { onAction(.review) }
+                    MenuRow(icon: "square.3.layers.3d", title: "Layers", detail: layersDetail, chevron: true) { onAction(.layers) }
                     MenuRow(icon: "book", title: "Reading Mode", on: readOnly) { onAction(.readOnly) }
                     MenuRow(icon: "rectangle.split.2x1", title: "Split Screen") { onAction(.splitScreen) }
                     MenuRow(icon: "info.circle", title: "Get Info", chevron: true, divider: false) { onAction(.info) }

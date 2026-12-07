@@ -9,6 +9,8 @@ final class ElementModel {
     var imageLoader: (String) -> UIImage? = { _ in nil }
     weak var under: ElementsLayer?
     weak var over: ElementsLayer?
+    /// The notebook layer new objects go on.
+    var newLayer: UInt8 = 0
 
     init(items: [PageElement]) { self.items = items }
 
@@ -21,6 +23,8 @@ final class ElementModel {
     }
 
     func add(_ e: PageElement) {
+        var e = e
+        if e.layer == nil, newLayer != 0 { e.layer = newLayer }
         items.append(e)
         save()
         reloadLayers()
@@ -60,6 +64,11 @@ final class ElementsLayer: UIView {
     var onTouchingObject: ((Bool) -> Void)?
     /// The eraser is in use: tape lets touches through so it can be rubbed out.
     var erasing = false { didSet { if erasing != oldValue { refreshInteraction() } } }
+    /// How the notebook's layers are shown; objects on hidden layers aren't shown.
+    var look = LayerLook() { didSet { if look != oldValue { reload() } } }
+    /// Only objects on this layer can be picked up, moved or changed (unless it's locked).
+    var activeLayer: UInt8 = 0 { didSet { if activeLayer != oldValue { refreshInteraction() } } }
+    var layerLocked = false { didSet { if layerLocked != oldValue { refreshInteraction() } } }
 
     private(set) var views: [UUID: ElementView] = [:]
     private(set) weak var selected: ElementView?
@@ -75,7 +84,10 @@ final class ElementsLayer: UIView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private var mine: [PageElement] { model.items.filter { $0.kind.isOverInk == overInk } }
+    private var mine: [PageElement] { look.elements(model.items.filter { $0.kind.isOverInk == overInk }) }
+
+    /// Whether an object can be edited now (it's on the layer being written on, which isn't locked).
+    func editable(_ e: PageElement) -> Bool { (e.layer ?? 0) == activeLayer && !layerLocked }
 
     func reload() {
         let list = mine
@@ -94,6 +106,7 @@ final class ElementsLayer: UIView {
                 views[e.id] = v
             }
             addSubview(v) // keeps z-order matching the list order
+            v.alpha = look.opacity(e.layer ?? 0)
         }
         relayout()
         refreshInteraction()
@@ -128,7 +141,7 @@ final class ElementsLayer: UIView {
 
     func objectView(at p: CGPoint) -> ElementView? {
         for v in subviews.reversed() {
-            guard let ev = v as? ElementView else { continue }
+            guard let ev = v as? ElementView, editable(ev.element) else { continue }
             if ev.frame.insetBy(dx: -14, dy: -14).contains(p) { return ev }
         }
         return nil
@@ -148,7 +161,7 @@ final class ElementsLayer: UIView {
     @discardableResult
     func eraseTape(at pts: [CGPoint], radius: CGFloat) -> Bool {
         var hit: [UUID] = []
-        for (id, v) in views where v.element.kind == .tape {
+        for (id, v) in views where v.element.kind == .tape && editable(v.element) {
             let local = pts.map { convert($0, to: v) }
             if v.tapeTouched(by: local, radius: radius) { hit.append(id) }
         }
@@ -333,7 +346,8 @@ final class ElementView: UIView, UITextViewDelegate, UIContextMenuInteractionDel
     }
 
     func refreshChrome() {
-        let editing = layerOwner.editing
+        // Objects on other layers (or a locked one) stay put; tape can still be tapped to peek.
+        let editing = layerOwner.editing && layerOwner.editable(element)
         isUserInteractionEnabled = editing || (element.kind == .tape && !layerOwner.erasing)
         border.isHidden = !(editing && isSelected)
         handle.isHidden = !(editing && isSelected)
@@ -647,13 +661,23 @@ struct PageContent {
     var pdf: PDFBackground? = nil
     /// The notebook's line spacing (1 = normal).
     var spacing: CGFloat = 1
+    /// Which layers show (hidden ones are left out of pictures and exports).
+    var look = LayerLook()
+    /// The paper's lines and any imported page are hidden (Layers › Paper).
+    var plainPaper = false
 }
 
 enum PageRenderer {
     static func draw(_ page: PageContent, template: PageTemplate, paper: PaperColor, in ctx: CGContext,
                      imageLoader: (String) -> UIImage?, inkScale: CGFloat = 3) {
         let rect = CGRect(origin: .zero, size: page.extent.size)
-        if let pdf = page.pdf {
+        let elements = page.look.elements(page.elements)
+        var drawing = page.drawing
+        drawing.strokes = page.look.strokes(drawing.strokes)
+        if page.plainPaper {
+            paper.uiColor.setFill()
+            ctx.fill(rect)
+        } else if let pdf = page.pdf {
             paper.uiColor.setFill()
             ctx.fill(rect)
             pdf.draw(in: page.extent.originalRect, ctx: ctx)
@@ -669,12 +693,12 @@ enum PageRenderer {
         } else {
             TemplateRenderer.draw(template: template, paper: paper, in: ctx, size: rect.size, spacing: page.spacing)
         }
-        ElementRenderer.draw(page.elements, overInk: false, in: ctx, imageLoader: imageLoader)
+        ElementRenderer.draw(elements, overInk: false, in: ctx, imageLoader: imageLoader)
         ctx.saveGState()
         ctx.clip(to: rect)
-        InkRenderer.draw(page.drawing, in: ctx)
+        InkRenderer.draw(drawing, in: ctx)
         ctx.restoreGState()
-        ElementRenderer.draw(page.elements, overInk: true, in: ctx, imageLoader: imageLoader)
+        ElementRenderer.draw(elements, overInk: true, in: ctx, imageLoader: imageLoader)
     }
 
     static func image(_ page: PageContent, template: PageTemplate, paper: PaperColor, width: CGFloat,

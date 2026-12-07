@@ -27,6 +27,9 @@ shot() {
 }
 
 shot "01-library"
+SHOT_WAIT=16 shot "30-layers-notebook" -FolioOpenTitle "Layers Demo"
+SHOT_WAIT=16 shot "31-layers-panel" -FolioOpenTitle "Layers Demo" -FolioLayers
+SHOT_WAIT=14 shot "32-reading-mode" -FolioOpenFirst -FolioReading
 SHOT_WAIT=16 shot "20-annotated-pdf" -FolioOpenTitle "Annotated PDF"
 SHOT_WAIT=16 shot "21-import-over-notebook" -FolioOpenFirst -FolioImportSheet
 SHOT_WAIT=14 shot "22-more-menu" -FolioOpenFirst -FolioShowMore

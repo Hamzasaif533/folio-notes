@@ -118,6 +118,8 @@ struct InkStroke: Identifiable, Equatable {
     var points: [InkPoint]
     /// The oval fountain pen's tip (nil for every other pen).
     var tip: InkTip?
+    /// The notebook layer it's on (0 = the first layer).
+    var layer: UInt8 = 0
     /// Everything the stroke covers, including its width.
     private(set) var bounds: CGRect
 
@@ -161,14 +163,63 @@ struct InkStroke: Identifiable, Equatable {
             let q = p.cg.applying(t)
             return InkPoint(x: Float(q.x), y: Float(q.y), w: p.w * s)
         }
-        return InkStroke(style: style, color: color, points: pts, tip: tip?.scaled(s))
+        var out = InkStroke(style: style, color: color, points: pts, tip: tip?.scaled(s))
+        out.layer = layer
+        return out
     }
 
     func recolored(_ c: InkColor) -> InkStroke {
         var copy = InkStroke(style: style, color: c, points: points, tip: tip)
+        copy.layer = layer
         if style.isHighlighter { copy.color.a = color.a }
         return copy
     }
+}
+
+/// How a notebook's layers are shown: their order (bottom first), which are hidden, and how
+/// see-through each is. Applied when ink and objects are drawn; nothing saved changes.
+struct LayerLook: Equatable {
+    var order: [UInt8] = [0]
+    var hidden: Set<UInt8> = []
+    var alpha: [UInt8: Float] = [:]
+
+    /// One layer, fully shown: everything is drawn exactly as saved.
+    var isPlain: Bool { hidden.isEmpty && alpha.isEmpty && order.count <= 1 }
+
+    func shows(_ layer: UInt8) -> Bool { !hidden.contains(layer) }
+
+    private func rank(_ layer: UInt8) -> Int { order.firstIndex(of: layer) ?? 0 }
+
+    /// The strokes to draw, in drawing order, with each layer's see-through applied.
+    func strokes(_ all: [InkStroke]) -> [InkStroke] {
+        guard !isPlain else { return all }
+        var out = all.filter { !hidden.contains($0.layer) }
+        if order.count > 1 {
+            out = out.enumerated()
+                .sorted { (rank($0.element.layer), $0.offset) < (rank($1.element.layer), $1.offset) }
+                .map(\.element)
+        }
+        if !alpha.isEmpty {
+            out = out.map { s in
+                guard let a = alpha[s.layer], a < 0.999 else { return s }
+                var c = s
+                c.color.a = UInt8(max(0, min(255, (Float(s.color.a) * a).rounded())))
+                return c
+            }
+        }
+        return out
+    }
+
+    /// The objects to show, in drawing order (hidden layers left out).
+    func elements(_ all: [PageElement]) -> [PageElement] {
+        guard !isPlain else { return all }
+        return all.filter { !hidden.contains($0.layer ?? 0) }
+            .enumerated()
+            .sorted { (rank($0.element.layer ?? 0), $0.offset) < (rank($1.element.layer ?? 0), $1.offset) }
+            .map(\.element)
+    }
+
+    func opacity(_ layer: UInt8) -> CGFloat { CGFloat(alpha[layer] ?? 1) }
 }
 
 /// All the ink on one page (or on the endless canvas).
@@ -188,15 +239,18 @@ struct InkDrawing: Equatable {
     }
 
     // MARK: Saving (a small binary format: "FNK2", then each stroke's style, colour, tip and points;
-    // "FNK1", from before 1.11, has no tip)
+    // "FNK1", from before 1.11, has no tip; "FNK3", from 1.20, adds each stroke's layer after its tip)
 
     private static let magic1: [UInt8] = Array("FNK1".utf8)
     private static let magic2: [UInt8] = Array("FNK2".utf8)
+    private static let magic3: [UInt8] = Array("FNK3".utf8)
 
     func dataRepresentation() -> Data {
         var d = Data()
         d.reserveCapacity(8 + strokes.reduce(0) { $0 + 22 + $1.points.count * 12 })
-        d.append(contentsOf: Self.magic2)
+        // Ink all on the first layer is saved as before, so older Folio versions can still read it.
+        let layered = strokes.contains { $0.layer != 0 }
+        d.append(contentsOf: layered ? Self.magic3 : Self.magic2)
         d.appendLE(UInt32(strokes.count))
         for s in strokes {
             d.append(s.style.rawValue)
@@ -209,6 +263,7 @@ struct InkDrawing: Equatable {
             } else {
                 d.append(0)
             }
+            if layered { d.append(s.layer) }
             d.appendLE(UInt32(s.points.count))
             for p in s.points {
                 d.appendLE(p.x.bitPattern)
@@ -221,8 +276,10 @@ struct InkDrawing: Equatable {
 
     init?(data: Data) {
         var r = ByteReader(data: data)
-        guard let m = r.bytes(4), m == Self.magic1 || m == Self.magic2, let count = r.u32() else { return nil }
-        let hasTips = m == Self.magic2
+        guard let m = r.bytes(4), m == Self.magic1 || m == Self.magic2 || m == Self.magic3,
+              let count = r.u32() else { return nil }
+        let hasTips = m != Self.magic1
+        let hasLayers = m == Self.magic3
         var out: [InkStroke] = []
         out.reserveCapacity(Int(count))
         for _ in 0..<count {
@@ -235,6 +292,11 @@ struct InkDrawing: Equatable {
                     tip = InkTip(hMin: h, vMin: v, slope: k)
                 }
             }
+            var layer: UInt8 = 0
+            if hasLayers {
+                guard let l = r.u8() else { return nil }
+                layer = l
+            }
             guard let n = r.u32(), r.remaining >= Int(n) * 12 else { return nil }
             var pts: [InkPoint] = []
             pts.reserveCapacity(Int(n))
@@ -242,8 +304,10 @@ struct InkDrawing: Equatable {
                 guard let x = r.f32(), let y = r.f32(), let w = r.f32() else { return nil }
                 pts.append(InkPoint(x: x, y: y, w: w))
             }
-            out.append(InkStroke(style: InkStyle(rawValue: st) ?? .ballpoint,
-                                 color: InkColor(r: c[0], g: c[1], b: c[2], a: c[3]), points: pts, tip: tip))
+            var stroke = InkStroke(style: InkStyle(rawValue: st) ?? .ballpoint,
+                                   color: InkColor(r: c[0], g: c[1], b: c[2], a: c[3]), points: pts, tip: tip)
+            stroke.layer = layer
+            out.append(stroke)
         }
         strokes = out
     }
