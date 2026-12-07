@@ -27,7 +27,7 @@ shot() {
 }
 
 shot "01-library"
-SHOT_WAIT=12 shot "20-annotated-pdf" -FolioOpenTitle "Annotated PDF"
-SHOT_WAIT=12 shot "21-import-over-notebook" -FolioOpenFirst -FolioImportSheet
-SHOT_WAIT=10 shot "22-more-menu" -FolioOpenFirst -FolioShowMore
+SHOT_WAIT=16 shot "20-annotated-pdf" -FolioOpenTitle "Annotated PDF"
+SHOT_WAIT=16 shot "21-import-over-notebook" -FolioOpenFirst -FolioImportSheet
+SHOT_WAIT=14 shot "22-more-menu" -FolioOpenFirst -FolioShowMore
 ls -la shots

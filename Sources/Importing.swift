@@ -444,7 +444,7 @@ enum ImportSheetHost {
         present(store: store, run: run)
     }
 
-    private static func present(store: LibraryStore, run: @escaping (ImportChoice) -> Void) {
+    private static func present(store: LibraryStore, run: @escaping (ImportChoice) -> Void, attempt: Int = 0) {
         let plan = ImportPlan(urls: urls, folderId: folderId)
         let sheet = ImportSheet(plan: plan,
                                 onImport: { choice in close { run(choice) } },
@@ -458,13 +458,26 @@ enum ImportSheetHost {
         let host = UIHostingController(rootView: AnyView(sheet))
         host.modalPresentationStyle = .formSheet
         host.isModalInPresentation = true
-        guard let top = UIApplication.topViewController() else {
-            // Nothing to show it from yet (the app is still starting): try again in a moment.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { present(store: store, run: run) }
+        // iOS quietly refuses to show a sheet while the app is still coming back from the app the
+        // file was shared from, or while a notebook is opening or closing: wait and try again.
+        func retry() {
+            guard attempt < 30 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { present(store: store, run: run, attempt: attempt + 1) }
+        }
+        guard UIApplication.shared.applicationState == .active,
+              let top = UIApplication.topViewController(),
+              !top.isBeingPresented, !top.isBeingDismissed, top.transitionCoordinator == nil else {
+            retry()
             return
         }
         shown = host
         top.present(host, animated: true)
+        // Make sure it really came up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            guard shown === host, host.presentingViewController == nil else { return }
+            shown = nil
+            retry()
+        }
     }
 
     private static func close(_ then: @escaping () -> Void) {
