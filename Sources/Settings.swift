@@ -556,7 +556,7 @@ private struct WhatsNewView: View {
         ("map", "Canvas minimap: see your notes and where you are, tap or drag to go there. If you get lost, tap Back to My Notes. A canvas also opens where you left it."),
         ("sparkles", "Redesigned menus, library, sidebar and timer that follow your theme, with smoother animations. A notebook opens out of its cover."),
         ("doc.text", "Word and PowerPoint files are added as sharp PDF pages, and slides keep their wide shape."),
-        ("bolt", "Long notebooks scroll more smoothly, and saving no longer holds up the screen."),
+        ("bolt", "Long notebooks and PDFs open much faster and scroll more smoothly, and saving no longer holds up the screen."),
     ]
     private let layers: [(String, String)] = [
         ("square.3.layers.3d", "Layers: write on separate layers, and show, hide, lock or fade each one. Tap the layer chip, or ••• › Layers. The eraser and lasso only touch the layer you're on."),
