@@ -17,6 +17,16 @@ final class LibraryStore: ObservableObject {
         var notebooks: [Notebook]
     }
 
+    /// The same, skipping anything that can't be read instead of giving up on the whole library.
+    private struct PartialIndex: Decodable {
+        struct Item<T: Decodable>: Decodable {
+            let value: T?
+            init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+        }
+        var folders: [Item<Folder>]?
+        var notebooks: [Item<Notebook>]?
+    }
+
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         root = docs.appendingPathComponent("Folio", isDirectory: true)
@@ -27,16 +37,30 @@ final class LibraryStore: ObservableObject {
     /// After restoring a backup: read the library again from disk.
     func reloadFromDisk() {
         StudyLog.shared.reload()
+        saveQueued = false
+        touchWaiting = []
         folders = []
         notebooks = []
         load()
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: indexURL),
-              let index = try? JSONDecoder().decode(Index.self, from: data) else { return }
-        folders = index.folders
-        notebooks = index.notebooks
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: indexURL.path) else { return }
+        let data = try? Data(contentsOf: indexURL)
+        if let data, let index = try? JSONDecoder().decode(Index.self, from: data) {
+            folders = index.folders
+            notebooks = index.notebooks
+        } else {
+            // The list can't be read as it is. Keep it aside before anything is saved over it, and
+            // take every notebook and folder that can still be read.
+            let aside = root.appendingPathComponent("library damaged \(Int(Date().timeIntervalSince1970)).json")
+            try? fm.copyItem(at: indexURL, to: aside)
+            if let data, let rest = try? JSONDecoder().decode(PartialIndex.self, from: data) {
+                folders = rest.folders?.compactMap(\.value) ?? []
+                notebooks = rest.notebooks?.compactMap(\.value) ?? []
+            }
+        }
         purgeOldTrash()
         usePageCoversOnce()
         usePDFSizesOnce()
@@ -64,12 +88,34 @@ final class LibraryStore: ObservableObject {
         didSet { if oldValue && !savingPaused { persist() } }
     }
 
+    nonisolated private static let indexQueue = DispatchQueue(label: "folio.index.save", qos: .userInitiated)
+    private var saveQueued = false
+
+    /// Saves the list of notebooks. Several changes in a row are written once, off the main thread
+    /// (a big library used to hold up the screen at every change).
     private func persist() {
-        guard !savingPaused else { return }
+        guard !savingPaused, !saveQueued else { return }
+        saveQueued = true
+        DispatchQueue.main.async { [weak self] in self?.writeIndex() }
+    }
+
+    private func writeIndex() {
+        guard saveQueued else { return }
+        saveQueued = false
         let index = Index(folders: folders, notebooks: notebooks)
-        if let data = try? JSONEncoder().encode(index) {
-            try? data.write(to: indexURL, options: .atomic)
+        let url = indexURL
+        Self.indexQueue.async {
+            if let data = try? JSONEncoder().encode(index) { try? data.write(to: url, options: .atomic) }
         }
+    }
+
+    /// Waits until everything (ink too) has reached its file: before a backup, a restore, or when
+    /// the app goes to the background.
+    func flushAll() {
+        settleTouches()
+        flushInk()
+        writeIndex()
+        Self.indexQueue.sync {}
     }
 
     // MARK: Queries
@@ -318,9 +364,36 @@ final class LibraryStore: ObservableObject {
         persist()
     }
 
+    private var touchedAt: [UUID: Date] = [:]
+    private var touchWaiting: Set<UUID> = []
+
+    /// The notebook was written in. While you write this comes every second or so, and each time the
+    /// whole library is updated, so it's passed on at most every five seconds.
     func touch(_ id: UUID) {
-        guard let i = notebooks.firstIndex(where: { $0.id == id }) else { return }
-        notebooks[i].modifiedAt = Date()
+        if let last = touchedAt[id], Date().timeIntervalSince(last) < 5 {
+            if touchWaiting.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.settleTouches() }
+            }
+            touchWaiting.insert(id)
+            return
+        }
+        markChanged([id])
+    }
+
+    /// Passes on the changes still waiting (a notebook was closed).
+    func settleTouches() {
+        guard !touchWaiting.isEmpty else { return }
+        let ids = touchWaiting
+        touchWaiting = []
+        markChanged(ids)
+    }
+
+    private func markChanged(_ ids: Set<UUID>) {
+        let now = Date()
+        for i in notebooks.indices where ids.contains(notebooks[i].id) {
+            notebooks[i].modifiedAt = now
+            touchedAt[notebooks[i].id] = now
+        }
         persist()
     }
 
@@ -345,6 +418,12 @@ final class LibraryStore: ObservableObject {
         }
         copy.bookmarks = src.bookmarks?.compactMap { map[$0] }
         copy.outline = src.outline?.compactMap { e in map[e.pageId].map { OutlineEntry(pageId: $0, title: e.title) } }
+        // The pages' sizes and added space go with them.
+        if let sizes = src.pageExtents {
+            var m: [String: PageExtent] = [:]
+            for (old, new) in map { m[new.uuidString] = sizes[old.uuidString] }
+            copy.pageExtents = m
+        }
         notebooks.append(copy)
         persist()
     }
@@ -399,7 +478,12 @@ final class LibraryStore: ObservableObject {
         return list
     }
 
+    /// How often each page has been saved since the app opened, so a page read in the background
+    /// can tell that it has changed in the meantime.
+    private(set) var pageWrites: [UUID: Int] = [:]
+
     func saveElements(_ list: [PageElement], notebookId: UUID, pageId: UUID) {
+        pageWrites[pageId, default: 0] += 1
         let url = elementsURL(notebookId, pageId)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if list.isEmpty {
@@ -419,7 +503,19 @@ final class LibraryStore: ObservableObject {
             || FileManager.default.fileExists(atPath: pdfRefURL(notebookId, pageId).path)
     }
 
+    /// Every page of a notebook that shows an imported page, found in one go (asking for each page
+    /// made long notebooks slow to open).
+    func importedPages(notebookId: UUID) -> Set<UUID> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: notebookDir(notebookId).path)) ?? []
+        var out: Set<UUID> = []
+        for n in names where n.hasSuffix(".pdfpage") || n.hasSuffix(".bg.heic") || n.hasSuffix(".bg.jpg") {
+            if let id = UUID(uuidString: String(n.prefix(36))) { out.insert(id) }
+        }
+        return out
+    }
+
     func saveBackground(_ image: UIImage, notebookId: UUID, pageId: UUID) {
+        pageWrites[pageId, default: 0] += 1
         let fm = FileManager.default
         try? fm.createDirectory(at: notebookDir(notebookId), withIntermediateDirectories: true)
         guard let out = image.compactData(quality: 0.8) else { return }
@@ -462,6 +558,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func savePDFRef(_ ref: PDFPageRef, notebookId: UUID, pageId: UUID) {
+        pageWrites[pageId, default: 0] += 1
         let url = pdfRefURL(notebookId, pageId)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(ref) { try? data.write(to: url, options: .atomic) }
@@ -586,7 +683,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// PDFs that came with the app are read from inside the app ("bundle:" + path), not copied.
-    static let bundlePrefix = "bundle:"
+    nonisolated static let bundlePrefix = "bundle:"
 
     nonisolated private func pdfURL(_ nb: UUID, _ file: String) -> URL {
         if file.hasPrefix(Self.bundlePrefix), let res = Bundle.main.resourceURL {
@@ -596,7 +693,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// The PDF file and page a notebook page shows, if it shows one.
-    func pdfSource(notebookId: UUID, pageId: UUID) -> (url: URL, index: Int)? {
+    nonisolated func pdfSource(notebookId: UUID, pageId: UUID) -> (url: URL, index: Int)? {
         guard let ref = pdfRef(notebookId, pageId) else { return nil }
         return (pdfURL(notebookId, ref.file), ref.index)
     }
@@ -693,6 +790,11 @@ final class LibraryStore: ObservableObject {
         return Self.readDrawing(inkURL(notebookId, pageId), legacy: legacyDrawingURL(notebookId, pageId))
     }
 
+    /// The page's ink if it was written a moment ago and is still on its way to the file.
+    func unsavedDrawing(notebookId: UUID, pageId: UUID) -> InkDrawing? {
+        pendingInk[inkURL(notebookId, pageId)]?.drawing
+    }
+
     /// A page's ink straight from its file (call `flushInk()` first). Safe off the main thread.
     nonisolated func loadDrawingFromDisk(notebookId: UUID, pageId: UUID) -> InkDrawing {
         Self.readDrawing(inkURL(notebookId, pageId), legacy: legacyDrawingURL(notebookId, pageId))
@@ -720,15 +822,16 @@ final class LibraryStore: ObservableObject {
     func saveDrawing(_ drawing: InkDrawing, notebookId: UUID, pageId: UUID) {
         let url = inkURL(notebookId, pageId)
         let legacy = legacyDrawingURL(notebookId, pageId)
+        pageWrites[pageId, default: 0] += 1
         inkVersion += 1
         let v = inkVersion
         pendingInk[url] = (v, drawing)
         Self.inkQueue.async {
             let fm = FileManager.default
             try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if (try? drawing.dataRepresentation().write(to: url, options: .atomic)) != nil {
-                try? fm.removeItem(at: legacy)
-            }
+            // Couldn't be written (no space left?): the ink stays in memory for now.
+            guard (try? drawing.dataRepresentation().write(to: url, options: .atomic)) != nil else { return }
+            try? fm.removeItem(at: legacy)
             Task { @MainActor [weak self] in
                 if self?.pendingInk[url]?.version == v { self?.pendingInk[url] = nil }
             }
@@ -738,7 +841,6 @@ final class LibraryStore: ObservableObject {
     /// Waits until every ink save has reached its file (before copying, deleting or backing up files).
     func flushInk() {
         Self.inkQueue.sync {}
-        pendingInk.removeAll()
     }
 
     /// A new page. Blank pages get the notebook's page size; imported pages (`formatted` false)
@@ -763,6 +865,7 @@ final class LibraryStore: ObservableObject {
         notebooks[i].pages.removeAll { $0 == pageId }
         notebooks[i].bookmarks?.removeAll { $0 == pageId }
         notebooks[i].outline?.removeAll { $0.pageId == pageId }
+        notebooks[i].pageExtents?[pageId.uuidString] = nil
         notebooks[i].modifiedAt = Date()
         flushInk()
         let fm = FileManager.default

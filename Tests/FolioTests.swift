@@ -227,4 +227,87 @@ final class FolioTests: XCTestCase {
         timer.focusSeconds = 25 * 60
         timer.resetAll()
     }
+
+    // MARK: Library
+
+    private func cover() -> CoverStyle { CoverStyle(paletteIndex: 0, pattern: .plain) }
+
+    func testDuplicateKeepsPageSizes() {
+        let store = LibraryStore()
+        let nb = store.createNotebook(title: "Sizes", folderId: nil, cover: cover(), template: .ruled, paper: .white)
+        defer { for n in store.notebooks where n.title.hasPrefix("Sizes") { store.deleteNotebook(n.id) }; store.flushAll() }
+        store.addSpace(notebookId: nb.id, pageIds: nb.pages, add: PageExtent(top: 0, left: 0, bottom: 300, right: 50))
+        store.duplicateNotebook(nb.id)
+        let copy = store.notebooks.first { $0.title == "Sizes copy" }
+        XCTAssertNotNil(copy)
+        XCTAssertEqual(copy.map { $0.extent($0.pages[0]).size }, store.notebook(nb.id).map { $0.extent($0.pages[0]).size })
+        XCTAssertNotEqual(copy.map { $0.extent($0.pages[0]).size }, TemplateRenderer.pageSize)
+    }
+
+    func testLibraryIsSavedAndADamagedOneIsKept() throws {
+        let store = LibraryStore()
+        let a = store.createNotebook(title: "Keep me", folderId: nil, cover: cover(), template: .ruled, paper: .white)
+        let b = store.createNotebook(title: "Broken", folderId: nil, cover: cover(), template: .ruled, paper: .white)
+        store.flushAll()
+        XCTAssertNotNil(LibraryStore().notebook(a.id))
+        let url = store.root.appendingPathComponent("library.json")
+        let good = try Data(contentsOf: url)
+        // One notebook that can't be read must not take the others with it.
+        let text = String(decoding: good, as: UTF8.self).replacingOccurrences(of: "\"title\":\"Broken\"", with: "\"title\":5")
+        XCTAssertNotEqual(Data(text.utf8), good)
+        try Data(text.utf8).write(to: url)
+        let again = LibraryStore()
+        XCTAssertNotNil(again.notebook(a.id))
+        XCTAssertNil(again.notebook(b.id))
+        let names = try FileManager.default.contentsOfDirectory(atPath: store.root.path)
+        let kept = names.filter { $0.hasPrefix("library damaged") }
+        XCTAssertFalse(kept.isEmpty)
+        for n in kept { try? FileManager.default.removeItem(at: store.root.appendingPathComponent(n)) }
+        try good.write(to: url)
+        store.reloadFromDisk()
+        store.deleteNotebook(a.id)
+        store.deleteNotebook(b.id)
+        store.flushAll()
+    }
+
+    /// Opening and scrolling a very long notebook; ink on every page must turn up.
+    func testLongNotebook() {
+        let store = LibraryStore()
+        let nb = store.createNotebook(title: "Long", folderId: nil, cover: cover(), template: .ruled, paper: .white)
+        defer { store.deleteNotebook(nb.id); store.flushAll() }
+        var full = store.notebook(nb.id)!
+        full.pages = (0..<1000).map { _ in UUID() }
+        store.updateNotebook(full)
+        for p in full.pages.prefix(40) {
+            store.saveDrawing(InkDrawing(strokes: page(CGSize(width: 800, height: 1131))), notebookId: nb.id, pageId: p)
+        }
+        store.flushInk()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
+        var t = CACurrentMediaTime()
+        let vc = PagesViewController(store: store, notebook: full, layout: .vertical)
+        window.rootViewController = vc
+        window.isHidden = false
+        vc.view.frame = window.bounds
+        vc.view.layoutIfNeeded()
+        print("TIMING open 1000 pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        let sv = vc.scrollingView!
+        var worst = 0.0, total = 0.0
+        let steps = 400
+        for i in 0..<steps {
+            t = CACurrentMediaTime()
+            sv.contentOffset.y = CGFloat(i) * 60
+            let d = CACurrentMediaTime() - t
+            worst = max(worst, d); total += d
+            RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+        }
+        print("TIMING scroll step: average \(total / Double(steps) * 1000) ms, worst \(worst * 1000) ms")
+        let shown = vc.pageViews.filter { sv.convert(sv.bounds, to: $0.superview).intersects($0.frame) }
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertTrue(shown.allSatisfy(\.isLoaded))
+        XCTAssertTrue(shown.allSatisfy { !$0.ink.drawing.strokes.isEmpty })
+        // Pages far away have been let go, the one coming up is loaded.
+        wait(upTo: 3) { vc.pageViews.filter(\.isLoaded).count >= 3 }
+        XCTAssertLessThan(vc.pageViews.filter(\.isLoaded).count, 15)
+        window.isHidden = true
+    }
 }

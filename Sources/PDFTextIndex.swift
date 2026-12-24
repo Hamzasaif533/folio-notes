@@ -31,8 +31,7 @@ final class PDFTextIndex: ObservableObject {
         return nil
     }
 
-    private struct PageJob: Sendable { let id: String; let url: URL?; let index: Int }
-    private struct Job: Sendable { let nb: UUID; let pages: [PageJob] }
+    private struct Job: Sendable { let nb: UUID; let pages: [UUID] }
 
     /// Reads the pages that haven't been read yet.
     func update(store: LibraryStore) {
@@ -44,10 +43,7 @@ final class PDFTextIndex: ObservableObject {
             let have = texts[nb.id] ?? [:]
             let missing = nb.pages.filter { have[$0.uuidString] == nil }
             guard !missing.isEmpty else { continue }
-            jobs.append(Job(nb: nb.id, pages: missing.map { p -> PageJob in
-                let src = store.pdfSource(notebookId: nb.id, pageId: p)
-                return PageJob(id: p.uuidString, url: src?.url, index: src?.index ?? 0)
-            }))
+            jobs.append(Job(nb: nb.id, pages: missing))
         }
         guard !jobs.isEmpty else { loadedCache = true; return }
         indexing = true
@@ -64,13 +60,15 @@ final class PDFTextIndex: ObservableObject {
                     map.merge(saved) { a, _ in a }
                 }
                 var changed = false
-                for p in job.pages where map[p.id] == nil {
+                for p in job.pages where map[p.uuidString] == nil {
                     var text = ""
-                    if let url = p.url {
-                        if docs[url] == nil { docs[url] = PDFDocument(url: url) }
-                        text = docs[url]?.page(at: p.index)?.string?.lowercased() ?? ""
+                    // Each page's file is looked up here, not on the main thread: with a big library
+                    // the first search used to stop the screen for a moment.
+                    if let src = store.pdfSource(notebookId: job.nb, pageId: p) {
+                        if docs[src.url] == nil { docs[src.url] = PDFDocument(url: src.url) }
+                        text = autoreleasepool { docs[src.url]?.page(at: src.index)?.string?.lowercased() ?? "" }
                     }
-                    map[p.id] = text
+                    map[p.uuidString] = text
                     changed = true
                 }
                 if changed, let data = try? JSONEncoder().encode(map) { try? data.write(to: file, options: .atomic) }

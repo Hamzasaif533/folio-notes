@@ -81,22 +81,30 @@ enum FileImporter {
         return work()
     }
 
-    /// Every page of a PDF, Word document or PowerPoint (or a single image), as page backgrounds.
+    /// A Word or PowerPoint file as a PDF in the temporary folder. Nil for other files, or when it
+    /// can't be read.
     @MainActor
-    static func pages(from url: URL) async -> [UIImage] {
+    static func officePDF(_ url: URL) async -> URL? {
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return nil }
+        let slides = slideTypes.contains { type.conforms(to: $0) }
+        guard slides || wordTypes.contains(where: { type.conforms(to: $0) }) else { return nil }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let type = UTType(filenameExtension: url.pathExtension.lowercased())
-        if let type, wordTypes.contains(where: { type.conforms(to: $0) }) {
-            return await OfficeRenderer.pages(of: url, landscape: false)
-        }
-        if let type, slideTypes.contains(where: { type.conforms(to: $0) }) {
-            return await OfficeRenderer.pages(of: url, landscape: true)
-        }
+        return await OfficeRenderer.pdf(of: url, landscape: slides)
+    }
+
+    /// Every page of a PDF, Word document or PowerPoint (or a single image), as page backgrounds.
+    @MainActor
+    static func pages(from file: URL, limit: Int = 300) async -> [UIImage] {
+        let access = file.startAccessingSecurityScopedResource()
+        defer { if access { file.stopAccessingSecurityScopedResource() } }
+        let made = await officePDF(file)
+        defer { if let made { try? FileManager.default.removeItem(at: made) } }
+        let url = made ?? file
         if let doc = PDFDocument(url: url) {
             var out: [UIImage] = []
             let target = CGSize(width: TemplateRenderer.pageSize.width * 2, height: TemplateRenderer.pageSize.height * 2)
-            for i in 0..<min(doc.pageCount, 300) {
+            for i in 0..<min(doc.pageCount, limit) {
                 guard let page = doc.page(at: i) else { continue }
                 let box = page.bounds(for: .mediaBox)
                 let s = min(target.width / max(box.width, 1), target.height / max(box.height, 1))
@@ -114,19 +122,19 @@ enum FileImporter {
 }
 
 /// Word and PowerPoint files: iOS's own document viewer (WebKit) lays them out, then they're
-/// printed page by page into pictures. Folio only writes on top; the file itself isn't edited.
+/// printed page by page into a PDF. Folio only writes on top; the file itself isn't edited.
 @MainActor
 final class OfficeRenderer: NSObject, WKNavigationDelegate {
     private var done: CheckedContinuation<Bool, Never>?
     private static var active: Set<OfficeRenderer> = []
 
-    static func pages(of url: URL, landscape: Bool) async -> [UIImage] {
+    static func pdf(of url: URL, landscape: Bool) async -> URL? {
         // A private copy, so the web view can read it after the picker's access ends.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let copy = dir.appendingPathComponent(url.lastPathComponent)
         defer { try? FileManager.default.removeItem(at: dir) }
-        guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { return [] }
+        guard (try? FileManager.default.copyItem(at: url, to: copy)) != nil else { return nil }
 
         let r = OfficeRenderer()
         active.insert(r)
@@ -144,7 +152,7 @@ final class OfficeRenderer: NSObject, WKNavigationDelegate {
             r.done = c
             web.loadFileURL(copy, allowingReadAccessTo: dir)
         }
-        guard loaded else { return [] }
+        guard loaded else { return nil }
         // Give the viewer a moment to lay the document out.
         try? await Task.sleep(nanoseconds: 700_000_000)
 
@@ -153,20 +161,24 @@ final class OfficeRenderer: NSObject, WKNavigationDelegate {
         let rect = CGRect(origin: .zero, size: paper)
         renderer.setValue(NSValue(cgRect: rect), forKey: "paperRect")
         renderer.setValue(NSValue(cgRect: rect), forKey: "printableRect")
-        let count = min(renderer.numberOfPages, 300)
-        guard count > 0 else { return [] }
+        let count = min(renderer.numberOfPages, 1000)
+        guard count > 0 else { return nil }
         renderer.prepare(forDrawingPages: NSRange(location: 0, length: count))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2.5
-        format.opaque = true
-        var out: [UIImage] = []
-        for i in 0..<count {
-            out.append(UIGraphicsImageRenderer(size: paper, format: format).image { ctx in
-                UIColor.white.setFill()
-                ctx.fill(rect)
-                renderer.drawPage(at: i, in: rect)
-            })
-            if i % 5 == 4 { await Task.yield() }
+        // One page at a time into the file: as pictures, a long document needed more memory than
+        // the iPad has.
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        do {
+            try UIGraphicsPDFRenderer(bounds: rect).writePDF(to: out) { ctx in
+                for i in 0..<count {
+                    autoreleasepool {
+                        ctx.beginPage()
+                        renderer.drawPage(at: i, in: rect)
+                    }
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            return nil
         }
         return out
     }

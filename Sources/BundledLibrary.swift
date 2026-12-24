@@ -85,14 +85,14 @@ enum BundledLibrary {
                 _ = store.importBundledPDF(title: title, folderId: folder, relativePath: rel)
             } else {
                 // Word and PowerPoint files are turned into pages once.
-                let pages = await FileImporter.pages(from: url)
-                _ = store.importNotebook(title: title, folderId: folder, pages: pages)
+                _ = await ImportRunner.notebook(from: url, folderId: folder, store: store, title: title)
             }
             // Remembered even if it couldn't be read, so it isn't tried on every launch.
             done.append(rel)
             if (k + 1) % 20 == 0 || k == files.count - 1 {
                 // Save the library first, then remember what's in it.
                 store.savingPaused = false
+                store.flushAll()
                 store.savingPaused = true
                 defaults.set(done, forKey: filesKey)
                 defaults.set(folderIds, forKey: foldersKey)

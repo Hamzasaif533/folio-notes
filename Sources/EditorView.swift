@@ -1573,7 +1573,15 @@ struct EditorView: View {
                     return
                 }
             }
-            let images = await FileImporter.pages(from: url)
+            if !isCanvas, let pages = controller.pages, let pdf = await FileImporter.officePDF(url) {
+                defer { try? FileManager.default.removeItem(at: pdf) }
+                let n = pages.insertPDF(pdf)
+                if n > 0 {
+                    showToast(n == 1 ? "Page added" : "\(n) pages added")
+                    return
+                }
+            }
+            let images = await FileImporter.pages(from: url, limit: isCanvas ? 1 : 300)
             if images.isEmpty { showToast("Couldn't open that file"); return }
             if isCanvas { images.first.map(placePhoto) } else { addPages(images) }
         }

@@ -41,7 +41,7 @@ struct LibraryView: View {
         .fullScreenCover(item: $openNotebook) { nb in
             // Not iPadOS's zoom transition: it lets a pinch or swipe close the notebook.
             // Only the back arrow leaves the editor (NotebookZoom does the moving).
-            EditorRoot(start: nb, onExit: { id in NotebookZoom.close(id) { openNotebook = nil } })
+            EditorRoot(start: nb, onExit: { id in store.settleTouches(); NotebookZoom.close(id) { openNotebook = nil } })
                 .id(nb.id)
                 .environmentObject(store)
                 .environmentObject(tools)

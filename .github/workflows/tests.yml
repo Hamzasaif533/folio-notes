@@ -28,4 +28,4 @@ jobs:
       - name: Results
         if: always()
         run: |
-          grep -E "error:|warning: (var|unused|unre)|Test Case.*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)|crashed" xcodebuild.log | sort -u | head -n 150
+          grep -E "error:|warning: (var|unused|unre)|Test Case.*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)|crashed|^TIMING" xcodebuild.log | sort -u | head -n 150

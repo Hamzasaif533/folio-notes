@@ -115,7 +115,7 @@ enum AutoBackup {
         guard !running else { done("A backup is already running."); return }
         guard let dest = folder else { done("Pick a backup folder first."); return }
         running = true
-        store.flushInk()
+        store.flushAll()
         StudyLog.shared.flush()
         let source = store.root
         DispatchQueue.global(qos: .utility).async {
@@ -143,6 +143,8 @@ enum AutoBackup {
                 try fm.copyItem(at: source, to: url)
             } catch {
                 failure = error.localizedDescription
+                // Half a backup would count as one of the three that are kept.
+                try? fm.removeItem(at: url)
             }
         }
         if let coordError { return coordError.localizedDescription }
@@ -161,7 +163,7 @@ enum AutoBackup {
     /// Application Support (iOS never clears that on its own, unlike Caches).
     @MainActor
     static func restore(from backup: URL, store: LibraryStore, done: @escaping (String?) -> Void) {
-        store.flushInk()
+        store.flushAll()
         StudyLog.shared.flush()
         let root = store.root
         DispatchQueue.global(qos: .userInitiated).async {
@@ -187,7 +189,8 @@ enum AutoBackup {
                     do {
                         try fm.copyItem(at: src, to: root)
                     } catch {
-                        // Put the library back as it was.
+                        // Put the library back as it was (whatever was copied is in the way).
+                        try? fm.removeItem(at: root)
                         try? fm.moveItem(at: before, to: root)
                         throw error
                     }

@@ -182,7 +182,13 @@ final class NotebookAudio: NSObject, ObservableObject {
 
     func togglePauseRecording() {
         guard let r = recorder else { return }
-        if recordingPaused { r.record() } else { r.pause() }
+        if recordingPaused {
+            // After a call the microphone has to be asked for again.
+            try? AVAudioSession.sharedInstance().setActive(true)
+            guard r.record() else { return }
+        } else {
+            r.pause()
+        }
         recordingPaused.toggle()
     }
 
@@ -262,11 +268,15 @@ final class NotebookAudio: NSObject, ObservableObject {
     func skip(_ seconds: Double) { seek(to: (player?.currentTime ?? 0) + seconds) }
 
     func closePlayer() {
+        let had = player != nil
         player?.stop()
         player = nil
         playerId = nil
         isPlaying = false
-        if !isRecording { stopTimer() }
+        guard !isRecording else { return }
+        stopTimer()
+        // Music from another app can carry on.
+        if had { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
     var playerDuration: Double { player?.duration ?? 0 }
@@ -398,6 +408,7 @@ struct RecordingsPanel: View {
     var onClose: () -> Void
     @State private var renaming: AudioRecording?
     @State private var newTitle = ""
+    @State private var deleting: AudioRecording?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -455,6 +466,13 @@ struct RecordingsPanel: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { if let r = renaming { audio.rename(r.id, to: newTitle) } }
         }
+        .alert(deleting.map { "Delete “\($0.displayTitle)”?" } ?? "",
+               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { if let r = deleting { audio.delete(r.id) } }
+        } message: {
+            Text("The sound is gone for good. Your writing stays.")
+        }
     }
 
     private func row(_ rec: AudioRecording) -> some View {
@@ -480,7 +498,7 @@ struct RecordingsPanel: View {
             if !live {
                 Menu {
                     Button { newTitle = rec.title ?? ""; renaming = rec } label: { Label("Rename", systemImage: "pencil") }
-                    Button(role: .destructive) { audio.delete(rec.id) } label: { Label("Delete", systemImage: "trash") }
+                    Button(role: .destructive) { deleting = rec } label: { Label("Delete", systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 20)).foregroundStyle(.secondary)
                         .frame(width: 36, height: 36)

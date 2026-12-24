@@ -167,6 +167,11 @@ enum ImportRunner {
            let nb = FileImporter.withAccess(to: url, { store.importPDFNotebook(title: title, folderId: folderId, url: url) }) {
             return nb
         }
+        // Word and PowerPoint files become a PDF: sharp text, slides stay wide, little space.
+        if let pdf = await FileImporter.officePDF(url) {
+            defer { try? FileManager.default.removeItem(at: pdf) }
+            if let nb = store.importPDFNotebook(title: title, folderId: folderId, url: pdf) { return nb }
+        }
         let images = await FileImporter.pages(from: url)
         return store.importNotebook(title: title, folderId: folderId, pages: images)
     }
@@ -175,6 +180,11 @@ enum ImportRunner {
     static func append(_ url: URL, to notebookId: UUID, store: LibraryStore) async -> Int {
         if FileImporter.isPDF(url) {
             let n = FileImporter.withAccess(to: url) { store.appendPDF(url, to: notebookId) }
+            if n > 0 { return n }
+        }
+        if let pdf = await FileImporter.officePDF(url) {
+            defer { try? FileManager.default.removeItem(at: pdf) }
+            let n = store.appendPDF(pdf, to: notebookId)
             if n > 0 { return n }
         }
         let images = await FileImporter.pages(from: url)

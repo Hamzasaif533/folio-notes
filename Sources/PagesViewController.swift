@@ -24,7 +24,10 @@ final class PageView: UIView {
     /// While a recording plays: soft marks behind the writing made at that moment.
     private var audioGlow: CAShapeLayer?
     private var audioRects: [CGRect] = []
-    private(set) var zoom: CGFloat = 1
+    /// Below zero: not laid out yet (or out of date).
+    private(set) var zoom: CGFloat = -1
+    /// Its ink was last told that it's on screen.
+    var inkOnScreen = false
     /// Space added around this page (Add Space to Page).
     var extent: PageExtent = .zero
     /// The page's size in page units, including added space.
@@ -247,7 +250,8 @@ final class PageView: UIView {
         templateLayers.forEach { $0.removeFromSuperlayer() }
         templateLayers = []
         // Imported pages (photos, scans, PDFs) show the page itself instead of lines.
-        if !hasImport {
+        // A page that hasn't been near the screen has no size yet and gets its lines when it does.
+        if !hasImport, zoom > 0 {
             let scale = window?.screen.scale ?? UIScreen.main.scale
             templateLayers = TemplateRenderer.layers(template: template, paper: paper, scale: zoom, size: unitSize,
                                                     spacing: spacing).map { l in
@@ -420,8 +424,10 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         view.addSubview(scrollView)
         scrollView.addSubview(contentView)
 
+        let imported = store.importedPages(notebookId: notebook.id)
+        pageViews.reserveCapacity(notebook.pages.count)
         for pid in notebook.pages {
-            pageViews.append(makePage(pid))
+            pageViews.append(makePage(pid, imported: imported.contains(pid)))
         }
         addChild(endCard)
         endCard.view.backgroundColor = .clear
@@ -445,10 +451,10 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     private let saver = Power.saverOn
     private lazy var lazyPages = PagesViewController.lazyPagesEnabled || saver
 
-    private func makePage(_ id: UUID) -> PageView {
+    private func makePage(_ id: UUID, imported: Bool? = nil) -> PageView {
         let nbId = notebook.id
         let pv = PageView(pageId: id, template: notebook.template, paper: notebook.paper,
-                          hasImport: store.hasBackground(notebookId: nbId, pageId: id))
+                          hasImport: imported ?? store.hasBackground(notebookId: nbId, pageId: id))
         pv.extent = notebook.extent(id)
         pv.spacing = notebook.spacing
         pv.dark = notebook.isDarkPages
@@ -479,14 +485,63 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     }
 
     /// A page's saved content, straight from disk.
-    private func storedContent(_ id: UUID, extent: PageExtent) -> PageContent {
-        let nbId = notebook.id
-        return PageContent(drawing: store.loadDrawing(notebookId: nbId, pageId: id),
-                           elements: store.loadElements(notebookId: nbId, pageId: id),
-                           background: store.loadBackground(notebookId: nbId, pageId: id),
-                           extent: extent,
-                           pdf: store.loadPDF(notebookId: nbId, pageId: id),
-                           spacing: notebook.spacing)
+    private func storedContent(_ id: UUID, extent: PageExtent) -> PageContent { reader(id, extent: extent)() }
+
+    /// Reads a page's saved content when called, on any thread.
+    private func reader(_ id: UUID, extent: PageExtent) -> () -> PageContent {
+        let nbId = notebook.id, spacing = notebook.spacing, store = self.store
+        let unsaved = store.unsavedDrawing(notebookId: nbId, pageId: id)
+        return {
+            PageContent(drawing: unsaved ?? store.loadDrawingFromDisk(notebookId: nbId, pageId: id),
+                        elements: store.loadElements(notebookId: nbId, pageId: id),
+                        background: store.loadBackground(notebookId: nbId, pageId: id),
+                        extent: extent,
+                        pdf: store.loadPDF(notebookId: nbId, pageId: id),
+                        spacing: spacing)
+        }
+    }
+
+    /// The pages being read in the background, and which of them are still worth reading.
+    private final class LoadList {
+        private let lock = NSLock()
+        private var wanted: Set<UUID> = []
+        func want(_ ids: Set<UUID>) { lock.lock(); wanted = ids; lock.unlock() }
+        func add(_ id: UUID) { lock.lock(); wanted.insert(id); lock.unlock() }
+        func isWanted(_ id: UUID) -> Bool { lock.lock(); defer { lock.unlock() }; return wanted.contains(id) }
+    }
+    private let loadList = LoadList()
+    private var loading: Set<UUID> = []
+    private static let loadQueue = DispatchQueue(label: "folio.pages.load", qos: .userInitiated)
+
+    /// A page that's coming up is read in the background, so scrolling doesn't wait for it.
+    private func loadSoon(_ pv: PageView) {
+        let id = pv.pageId
+        guard !pv.isLoaded, !loading.contains(id) else { return }
+        loading.insert(id)
+        let read = reader(id, extent: pv.extent)
+        let writes = store.pageWrites[id]
+        let list = loadList
+        list.add(id)
+        Self.loadQueue.async { [weak self, weak pv] in
+            var content: PageContent?
+            if list.isWanted(id) {
+                content = autoreleasepool { read() }
+                // Unpacked here as well, or that would still hold up the scrolling.
+                if let bg = content?.background, let ready = bg.preparingForDisplay() { content?.background = ready }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.loading.remove(id)
+                guard let pv, let content, !pv.isLoaded, pv.superview != nil else { return }
+                if self.store.pageWrites[id] == writes {
+                    pv.load(content)
+                } else {
+                    // It changed while it was being read.
+                    self.loadPage(pv)
+                }
+                pv.ink.viewportChanged()
+            }
+        }
     }
 
     private func loadPage(_ pv: PageView) {
@@ -795,17 +850,46 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         // Pages are let go a bit further out than they're loaded, so scrolling back and
         // forth doesn't keep reloading the same page.
         let keep = visible.insetBy(dx: horizontal ? -margin * 3 : 0, dy: horizontal ? 0 : -margin * 3)
-        for pv in pageViews {
+        let around = pageRange(in: keep)
+        var wanted: Set<UUID> = []
+        for (i, pv) in pageViews.enumerated() {
+            // Runs at every step of a scroll: pages far away that aren't loaded need nothing.
+            if !force && !pv.isLoaded && !around.contains(i) { continue }
             let placed = pv.frame.width > 0 && pv.frame.height > 0
             if placed && pv.frame.intersects(near) {
-                loadPage(pv)
+                if pv.frame.intersects(visible) {
+                    loadPage(pv)
+                } else if !pv.isLoaded {
+                    wanted.insert(pv.pageId)
+                    loadSoon(pv)
+                }
                 if force || abs(pv.zoom - z) > 0.0001 { pv.apply(zoom: z) }
             } else {
                 if force { pv.markStale() }
                 if lazyPages && placed && !pv.frame.intersects(keep) { unloadPage(pv) }
             }
         }
+        loadList.want(wanted)
         inkViewportChanged()
+    }
+
+    /// The pages that can be inside `r` (a rectangle in the page stack), found without looking at
+    /// each page.
+    private func pageRange(in r: CGRect) -> Range<Int> {
+        let n = pageViews.count
+        guard pageOffsets.count == n, n > 0, docZoom > 0 else { return 0..<n }
+        let from = (horizontal ? r.minX : r.minY) / docZoom, to = (horizontal ? r.maxX : r.maxY) / docZoom
+        /// How many pages start at or before `v`.
+        func count(_ v: CGFloat) -> Int {
+            var lo = 0, hi = n
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if pageOffsets[mid] <= v { lo = mid + 1 } else { hi = mid }
+            }
+            return lo
+        }
+        let a = max(0, count(from) - 2), b = count(to)
+        return a..<max(a, b)
     }
 
     private func updateInsets() {
@@ -848,7 +932,13 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
     /// Tells the pages near the screen what part of them can be seen, so their ink is drawn for it.
     private func inkViewportChanged() {
         guard !isBaking else { return }
-        for pv in pageViews where pv.isLoaded { pv.ink.viewportChanged() }
+        let near = pageRange(in: scrollView.convert(scrollView.bounds, to: contentView))
+        for (i, pv) in pageViews.enumerated() where pv.isLoaded {
+            // Pages that were off screen and still are have nothing to do.
+            let on = near.contains(i)
+            if on || pv.inkOnScreen { pv.ink.viewportChanged() }
+            pv.inkOnScreen = on
+        }
     }
 
     func scrollViewDidZoom(_ sv: UIScrollView) {
@@ -1549,10 +1639,16 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         if !thumbJobs.contains(id) {
             thumbJobs.insert(id)
             let gen = thumbGen[id, default: 0]
-            let content = content(at: index)
+            let pv = pageViews[index]
+            let loaded = pv.isLoaded ? pv.content : nil
+            let read = reader(id, extent: pv.extent)
+            let look = layers.look, plain = layers.hideBackground
             let template = notebook.template, paper = notebook.paper
             let loader = imageLoader
             Self.thumbQueue.async { [weak self] in
+                var content = loaded ?? read()
+                content.look = look
+                content.plainPaper = plain
                 let img = PageRenderer.image(content, template: template, paper: paper, width: px, imageLoader: loader)
                 DispatchQueue.main.async {
                     guard let self else { return }
