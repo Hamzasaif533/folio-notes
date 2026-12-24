@@ -265,11 +265,8 @@ struct InkDrawing: Equatable {
             }
             if layered { d.append(s.layer) }
             d.appendLE(UInt32(s.points.count))
-            for p in s.points {
-                d.appendLE(p.x.bitPattern)
-                d.appendLE(p.y.bitPattern)
-                d.appendLE(p.w.bitPattern)
-            }
+            // x, y and width, exactly as they lie in memory (iPads are little-endian).
+            s.points.withUnsafeBytes { d.append(contentsOf: $0) }
         }
         return d
     }
@@ -281,7 +278,8 @@ struct InkDrawing: Equatable {
         let hasTips = m != Self.magic1
         let hasLayers = m == Self.magic3
         var out: [InkStroke] = []
-        out.reserveCapacity(Int(count))
+        // A damaged count must not ask for more memory than the file could ever fill.
+        out.reserveCapacity(min(Int(count), r.remaining / 9))
         for _ in 0..<count {
             guard let st = r.u8(), let c = r.bytes(4) else { return nil }
             var tip: InkTip?
@@ -297,13 +295,7 @@ struct InkDrawing: Equatable {
                 guard let l = r.u8() else { return nil }
                 layer = l
             }
-            guard let n = r.u32(), r.remaining >= Int(n) * 12 else { return nil }
-            var pts: [InkPoint] = []
-            pts.reserveCapacity(Int(n))
-            for _ in 0..<n {
-                guard let x = r.f32(), let y = r.f32(), let w = r.f32() else { return nil }
-                pts.append(InkPoint(x: x, y: y, w: w))
-            }
+            guard let n = r.u32(), let pts = r.points(Int(n)) else { return nil }
             var stroke = InkStroke(style: InkStyle(rawValue: st) ?? .ballpoint,
                                    color: InkColor(r: c[0], g: c[1], b: c[2], a: c[3]), points: pts, tip: tip)
             stroke.layer = layer
@@ -372,6 +364,19 @@ private struct ByteReader {
     mutating func u32() -> UInt32? {
         guard let b = bytes(4) else { return nil }
         return UInt32(b[0]) | UInt32(b[1]) << 8 | UInt32(b[2]) << 16 | UInt32(b[3]) << 24
+    }
+
+    /// A stroke's points in one go (one by one, a full page took many thousands of tiny copies).
+    mutating func points(_ n: Int) -> [InkPoint]? {
+        let size = n * MemoryLayout<InkPoint>.stride
+        guard remaining >= size else { return nil }
+        guard n > 0 else { return [] }
+        let start = data.startIndex + offset
+        offset += size
+        return [InkPoint](unsafeUninitializedCapacity: n) { buffer, count in
+            data.copyBytes(to: UnsafeMutableRawBufferPointer(buffer), from: start..<(start + size))
+            count = n
+        }
     }
 
     mutating func f32() -> Float? { u32().map { Float(bitPattern: $0) } }

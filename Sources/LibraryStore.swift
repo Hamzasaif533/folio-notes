@@ -801,8 +801,11 @@ final class LibraryStore: ObservableObject {
     }
 
     nonisolated private static func readDrawing(_ url: URL, legacy: URL) -> InkDrawing {
-        if let data = try? Data(contentsOf: url), let d = InkDrawing(data: data) {
-            return d
+        if let data = try? Data(contentsOf: url) {
+            if let d = InkDrawing(data: data) { return d }
+            // Can't be read: keep a copy, so writing on the page doesn't replace what's left of it.
+            let copy = url.appendingPathExtension("damaged")
+            if !data.isEmpty, !FileManager.default.fileExists(atPath: copy.path) { try? data.write(to: copy) }
         }
         // A page written before Folio had its own pens: convert it (it is saved in the
         // new format the next time the page changes).

@@ -310,4 +310,34 @@ final class FolioTests: XCTestCase {
         XCTAssertLessThan(vc.pageViews.filter(\.isLoaded).count, 15)
         window.isHidden = true
     }
+
+    // MARK: Ink files
+
+    func testInkFilesReadBackExactly() {
+        XCTAssertEqual(MemoryLayout<InkPoint>.stride, 12)
+        var strokes: [InkStroke] = (0..<800).map { i in
+            InkStroke(style: i % 2 == 0 ? .ballpoint : .oval, color: InkColor(hex: "#1F3BB3"),
+                      points: (0..<120).map { InkPoint(x: Float($0) * 1.5, y: Float(i), w: 2 + Float($0 % 7) / 3) },
+                      tip: i % 2 == 0 ? nil : InkTip(hMin: 1, vMin: 2, slope: 0.5))
+        }
+        for layered in [false, true] {
+            if layered { strokes[3].layer = 2 }
+            var t = CACurrentMediaTime()
+            let data = InkDrawing(strokes: strokes).dataRepresentation()
+            print("TIMING write 800 strokes: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+            // The format older versions read: 4 + 4 bytes, then each stroke.
+            let tips = strokes.filter { $0.tip != nil }.count
+            XCTAssertEqual(data.count, 8 + strokes.count * (10 + (layered ? 1 : 0) + 1440) + tips * 12)
+            t = CACurrentMediaTime()
+            let back = InkDrawing(data: data)
+            print("TIMING read 800 strokes: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+            XCTAssertEqual(back?.strokes.count, strokes.count)
+            for (a, b) in zip(strokes, back?.strokes ?? []) {
+                XCTAssertTrue(a.points == b.points && a.tip == b.tip && a.layer == b.layer && a.color == b.color && a.style == b.style)
+            }
+            XCTAssertNil(InkDrawing(data: data.dropLast(5)))
+        }
+        // A damaged file that claims four billion strokes is refused, not a crash.
+        XCTAssertNil(InkDrawing(data: Data("FNK2".utf8) + Data([255, 255, 255, 255])))
+    }
 }
