@@ -14,7 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Generate Xcode project
-        run: brew install xcodegen && xcodegen generate
+        run: |
+          curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q xcodegen.zip -d "$RUNNER_TEMP" && rm xcodegen.zip
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Test
         run: |
           # The newest Xcode 26 on the machine (Liquid Glass needs its SDK).
