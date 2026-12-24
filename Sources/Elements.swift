@@ -200,6 +200,7 @@ final class ElementView: UIView, UITextViewDelegate, UIContextMenuInteractionDel
     private var dragStart: CGRect = .zero
     /// The crop the picture is shown with.
     private var shownCrop: [CGFloat]?
+    private var typingSave: DispatchWorkItem?
 
     init(element: PageElement, layer: ElementsLayer) {
         self.element = element
@@ -490,11 +491,20 @@ final class ElementView: UIView, UITextViewDelegate, UIContextMenuInteractionDel
         if element.kind == .text {
             element.h = max(fittedTextHeight(width: element.w), (element.fontSize ?? 22) * 1.4)
         }
+        // Saved while you type as well, not only when you finish.
+        typingSave?.cancel()
+        let save = DispatchWorkItem { [weak self] in
+            guard let self, self.textView.isFirstResponder else { return }
+            self.layerOwner.model.update(self.element)
+        }
+        typingSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: save)
     }
 
     func textViewDidEndEditing(_ tv: UITextView) {
         textView.isEditable = false
         textView.isSelectable = false
+        typingSave?.cancel()
         element.text = tv.text
         if element.kind == .text && (tv.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             layerOwner.model.remove(element.id)

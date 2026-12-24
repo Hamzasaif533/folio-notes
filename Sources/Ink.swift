@@ -573,11 +573,11 @@ enum InkRenderer {
         ctx.setLineJoin(.round)
         for s in group {
             if s.style == .flatHighlighter {
-                ctx.addPath(chiselOutline(s.points))
+                ctx.addPath(cache.outline(for: s))
                 ctx.fillPath(using: .winding)
             } else {
                 ctx.setLineWidth(s.averageWidth)
-                ctx.addPath(centerline(s.points))
+                ctx.addPath(cache.outline(for: s))
                 ctx.strokePath()
             }
         }
@@ -616,7 +616,9 @@ enum InkRenderer {
         return style.isNib ? nibOutline(pts, thickness: style.nibThickness) : outline(pts)
     }
 
-    static func shape(of s: InkStroke) -> CGPath { shape(s.points, style: s.style, tip: s.tip) }
+    static func shape(of s: InkStroke) -> CGPath {
+        s.style.isHighlighter ? highlightPath(s.points, style: s.style).path : shape(s.points, style: s.style, tip: s.tip)
+    }
 
     /// The oval tip leans a little: its right side is slightly higher.
     static let ovalAngle: CGFloat = -16 * .pi / 180

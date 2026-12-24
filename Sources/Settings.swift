@@ -549,6 +549,16 @@ struct LibrarySettingsView: View {
 
 private struct WhatsNewView: View {
     private let latest: [(String, String)] = [
+        ("hand.tap", "Undo is now two fingers tapped twice, so zooming no longer undoes by accident. Redo is still one tap with three fingers."),
+        ("arrow.up.to.line", "Tapping the top of the screen no longer jumps to the beginning of a notebook or PDF."),
+        ("scribble.variable", "Ink stays on the page while you zoom out: the old ink only goes once the new ink is ready."),
+        ("chart.bar.fill", "Study: focus time from the Pomodoro timer, a daily goal, your streak, each week as a chart, and time per notebook. It's in the sidebar and in the timer's panel."),
+        ("map", "Canvas minimap: see your notes and where you are, tap or drag to go there. If you get lost, tap Back to My Notes. A canvas also opens where you left it."),
+        ("sparkles", "Redesigned menus, library, sidebar and timer that follow your theme, with smoother animations. A notebook opens out of its cover."),
+        ("doc.text", "Word and PowerPoint files are added as sharp PDF pages, and slides keep their wide shape."),
+        ("bolt", "Long notebooks scroll more smoothly, and saving no longer holds up the screen."),
+    ]
+    private let layers: [(String, String)] = [
         ("square.3.layers.3d", "Layers: write on separate layers, and show, hide, lock or fade each one. Tap the layer chip, or ••• › Layers. The eraser and lasso only touch the layer you're on."),
         ("doc.plaintext", "Hide the paper: turn off the lines, PDF or picture under your writing (Layers › Show Paper)."),
         ("eyeglasses", "Reading mode opens full screen."),
@@ -581,9 +591,14 @@ private struct WhatsNewView: View {
 
     var body: some View {
         List {
-            Section("1.20") {
+            Section("1.21") {
                 ForEach(latest.indices, id: \.self) { i in
                     Label(latest[i].1, systemImage: latest[i].0)
+                }
+            }
+            Section("1.20") {
+                ForEach(layers.indices, id: \.self) { i in
+                    Label(layers[i].1, systemImage: layers[i].0)
                 }
             }
             Section("1.19") {
