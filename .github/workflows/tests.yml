@@ -8,14 +8,18 @@ on:
 
 jobs:
   test:
-    runs-on: macos-26
-    timeout-minutes: 25
+    # The Intel machines: the Apple-silicon ones can be short on capacity.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate
       - name: Test
         run: |
+          # The newest Xcode 26 on the machine (Liquid Glass needs its SDK).
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$XCODE" && xcodebuild -version
           DEVICE=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
           d = json.load(sys.stdin)['devices']
