@@ -29,6 +29,7 @@ jobs:
           print([x['udid'] for k, v in sorted(d.items()) if 'iOS' in k for x in v if 'iPad' in x['name']][-1])")
           set -o pipefail
           xcodebuild -project Folio.xcodeproj -scheme FolioTests -destination "id=$DEVICE" \
+            -configuration Release ENABLE_TESTABILITY=YES \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO test > xcodebuild.log 2>&1
           code=$?
           exit $code

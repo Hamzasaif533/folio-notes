@@ -284,12 +284,24 @@ final class FolioTests: XCTestCase {
         store.flushInk()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
         var t = CACurrentMediaTime()
+        let loose = (0..<200).map { _ in PageView(pageId: UUID(), template: .ruled, paper: .white, hasImport: false) }
+        print("TIMING make 200 bare pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        t = CACurrentMediaTime()
+        let holder = UIView()
+        for p in loose { holder.addSubview(p) }
+        print("TIMING attach 200 bare pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        t = CACurrentMediaTime()
         let vc = PagesViewController(store: store, notebook: full, layout: .vertical)
+        vc.loadViewIfNeeded()
+        print("TIMING load 1000 pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
         window.rootViewController = vc
         window.isHidden = false
         vc.view.frame = window.bounds
         vc.view.layoutIfNeeded()
         print("TIMING open 1000 pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        t = CACurrentMediaTime()
+        CATransaction.flush()
+        print("TIMING first frame of 1000 pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
         let sv = vc.scrollingView!
         var worst = 0.0, total = 0.0
         let steps = 400
