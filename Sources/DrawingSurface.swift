@@ -13,7 +13,7 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
 
     /// iPadOS's own three-finger gestures (double-tap or swipe left = Undo, the Undo/Copy/Paste bar)
     /// clashed with Folio's three-finger tap to redo: two quick redos became an undo. Folio's
-    /// two- and three-finger taps do undo and redo here instead.
+    /// own taps (two fingers twice, three fingers once) do undo and redo here instead.
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
     override var canBecomeFirstResponder: Bool { true }
 
@@ -115,7 +115,8 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
         let watcher = TouchWatcher { [weak self] in self?.claimEditingGestures() }
         view.addGestureRecognizer(watcher)
 
-        // Two-finger tap undoes, three-finger tap redoes (fingers only).
+        // Tapping twice with two fingers undoes, a three-finger tap redoes (fingers only). A single
+        // two-finger tap looks just like a short pinch, so zooming used to undo by accident.
         for (g, n) in [(undoTap, 2), (redoTap, 3), (focusTap, 4), (splitTap, 5)] {
             g.numberOfTouchesRequired = n
             g.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -123,6 +124,7 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
             g.delegate = self
             view.addGestureRecognizer(g)
         }
+        undoTap.numberOfTapsRequired = 2
         undoTap.require(toFail: redoTap)
         undoTap.require(toFail: focusTap)
         redoTap.require(toFail: focusTap)
@@ -319,7 +321,26 @@ class DrawingSurfaceController: UIViewController, UIPencilInteractionDelegate, U
         // Pinch with fingers (or a trackpad) only, never the Pencil plus a resting hand.
         sv.pinchGestureRecognizer?.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue),
                                                          NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        sv.pinchGestureRecognizer?.addTarget(self, action: #selector(viewMoved(_:)))
+        sv.panGestureRecognizer.addTarget(self, action: #selector(viewMoved(_:)))
+        // iPadOS scrolls to the very top when the top of the screen is tapped: not in a notebook.
+        sv.scrollsToTop = false
         applyInputMode()
+    }
+
+    /// When the page was last being zoomed or scrolled with fingers.
+    private var lastMoved = Date.distantPast
+
+    @objc private func viewMoved(_ g: UIGestureRecognizer) {
+        if g.state == .changed || g.state == .began { lastMoved = Date() }
+    }
+
+    /// Fingers that just zoomed or scrolled the page aren't tapping to undo or redo.
+    static func tapMayUndo(lastMoved: Date, now: Date = Date()) -> Bool { now.timeIntervalSince(lastMoved) > 0.5 }
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === undoTap || g === redoTap else { return true }
+        return Self.tapMayUndo(lastMoved: lastMoved)
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

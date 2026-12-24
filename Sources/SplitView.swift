@@ -4,13 +4,13 @@ import SwiftUI
 struct EditorRoot: View {
     @EnvironmentObject var store: LibraryStore
     @EnvironmentObject var tools: ToolState
-    /// Leaving split screen keeps this one; switching notebooks outside split goes through the library.
-    let onSwitch: (Notebook) -> Void
+    /// Back to the library, from this notebook.
+    let onExit: (UUID) -> Void
     @State private var primary: Notebook
     @State private var secondary: Notebook?
 
-    init(start: Notebook, onSwitch: @escaping (Notebook) -> Void) {
-        self.onSwitch = onSwitch
+    init(start: Notebook, onExit: @escaping (UUID) -> Void) {
+        self.onExit = onExit
         _primary = State(initialValue: start)
         _secondary = State(initialValue: nil)
     }
@@ -27,18 +27,30 @@ struct EditorRoot: View {
                                 })
                 .transition(.opacity)
             } else {
-                EditorView(notebook: primary, onSwitch: onSwitch, onSplit: { other in
-                    withAnimation(.easeOut(duration: 0.25)) { secondary = other }
+                EditorView(notebook: primary, onSwitch: switchTo, onClose: { onExit(primary.id) }, onSplit: { other in
+                    withAnimation(Motion.smooth) { secondary = other }
                 })
                 .id(primary.id)
                 .transition(.opacity)
             }
         }
+        .onAppear { Pomodoro.shared.working(in: (primary.id, primary.title)) }
+        .onChange(of: primary.id) { _, _ in Pomodoro.shared.working(in: (primary.id, primary.title)) }
+        .onDisappear { Pomodoro.shared.working(in: nil, closing: primary.id) }
         .onAppear {
             if DemoMode.split, let other = store.activeNotebooks.first(where: { $0.id != primary.id && !$0.isCanvas }) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { secondary = other }
             }
         }
+    }
+}
+
+extension EditorRoot {
+    /// From the "All Notes" panel: this notebook makes way for another.
+    private func switchTo(_ other: Notebook) {
+        // Finish this one's recording first, so the next can open its own.
+        NotebookAudio.shared.close(notebookId: primary.id)
+        withAnimation(Motion.smooth) { primary = store.notebook(other.id) ?? other }
     }
 }
 

@@ -791,17 +791,29 @@ enum InkRenderer {
 /// Outlines are worked out once per stroke and shared by every tile that draws it.
 final class OutlineCache {
     private let lock = NSLock()
-    private var paths: [UUID: CGPath] = [:]
+    // Two halves: when the new one is full the old one goes, so the outlines in use are never all
+    // thrown away at once (that made a full page slow to draw again).
+    private var recent: [UUID: CGPath] = [:]
+    private var older: [UUID: CGPath] = [:]
+    private static let half = 6000
 
     func outline(for s: InkStroke) -> CGPath {
         lock.lock()
-        if let p = paths[s.id] { lock.unlock(); return p }
+        if let p = recent[s.id] { lock.unlock(); return p }
+        if let p = older[s.id] { keep(p, s.id); lock.unlock(); return p }
         lock.unlock()
         let p = InkRenderer.shape(of: s)
         lock.lock()
-        if paths.count > 6000 { paths.removeAll(keepingCapacity: true) }
-        paths[s.id] = p
+        keep(p, s.id)
         lock.unlock()
         return p
+    }
+
+    private func keep(_ p: CGPath, _ id: UUID) {
+        if recent.count >= Self.half {
+            older = recent
+            recent = [:]
+        }
+        recent[id] = p
     }
 }

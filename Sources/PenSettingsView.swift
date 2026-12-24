@@ -472,7 +472,7 @@ struct PenSettingsView: View {
         .navigationTitle(embedded ? "Pen Settings" : "")
         .navigationBarTitleDisplayMode(.inline)
         .animation(.snappy(duration: 0.22), value: tools.pen.kind)
-        .darkPanel()
+        .themedPanel()
     }
 
     /// GoodNotes-style pen customisation.
@@ -564,7 +564,7 @@ struct HighlighterSettingsView: View {
                     .frame(height: 52)
             }
             .font(.body)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.primary.opacity(0.08)))
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Thickness").font(.subheadline.weight(.semibold))
@@ -578,8 +578,8 @@ struct HighlighterSettingsView: View {
         }
         .padding(18)
         .frame(width: 340)
-        .tint(Color.green)
-        .darkPanel()
+        .tint(Theme.action)
+        .themedPanel()
     }
 
     private func tipButton(flat: Bool) -> some View {
@@ -593,13 +593,13 @@ struct HighlighterSettingsView: View {
                     .padding(.vertical, 8)
                     .frame(width: 128, height: 140)
                     .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(on ? Theme.action.opacity(0.35) : Color.white.opacity(0.1)))
+                        .fill(on ? Theme.action.opacity(0.35) : Color.primary.opacity(0.1)))
                     .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(on ? Theme.action : Color.clear, lineWidth: 2))
                 Text(flat ? "FLAT" : "ROUND")
                     .font(.caption2.weight(.semibold))
                     .tracking(0.6)
-                    .foregroundStyle(on ? Color.white.opacity(0.75) : Color.white.opacity(0.35))
+                    .foregroundStyle(on ? Color.primary.opacity(0.75) : Color.primary.opacity(0.35))
             }
         }
         .buttonStyle(PressableStyle(scale: 0.95))
@@ -703,6 +703,6 @@ struct EraserSettingsView: View {
         .padding(18)
         .frame(width: 320)
         .tint(Theme.action)
-        .darkPanel()
+        .themedPanel()
     }
 }

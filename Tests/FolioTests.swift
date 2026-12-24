@@ -1,0 +1,230 @@
+import XCTest
+@testable import Folio
+
+@MainActor
+final class FolioTests: XCTestCase {
+    private func wait(upTo seconds: TimeInterval, for ok: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while !ok(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    private func line(_ a: CGPoint, _ b: CGPoint, style: InkStyle = .ballpoint) -> InkStroke {
+        let pts = (0...20).map { i -> InkPoint in
+            let t = CGFloat(i) / 20
+            return InkPoint(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), w: 3)
+        }
+        return InkStroke(style: style, color: InkColor(hex: "#000000"), points: pts)
+    }
+
+    private func page(_ size: CGSize, style: InkStyle = .ballpoint) -> [InkStroke] {
+        stride(from: 10, to: size.height - 10, by: 14).flatMap { y in
+            stride(from: 10, to: size.width - 60, by: 60).map { x in
+                line(CGPoint(x: x, y: y), CGPoint(x: x + 50, y: y + 6), style: style)
+            }
+        }
+    }
+
+    // MARK: Ink
+
+    /// A full page, zoomed far in and then out in steps: there must always be ink to show.
+    func testInkStaysWhileZoomingOut() {
+        let size = CGSize(width: 768, height: 1024)
+        let sheet = InkTileSheet(part: .all)
+        sheet.setBounds(CGRect(origin: .zero, size: size))
+        sheet.setContent(page(size), hidden: [], dark: false)
+        let centre = CGPoint(x: 380, y: 500)
+        func look(_ zoom: CGFloat) {
+            let w = 1024 / zoom, h = 1366 / zoom
+            sheet.look(at: CGRect(x: centre.x - w / 2, y: centre.y - h / 2, width: w, height: h), scale: zoom * 2)
+        }
+        look(1)
+        wait(upTo: 10) { sheet.isUpToDate }
+        XCTAssertTrue(sheet.isUpToDate)
+        XCTAssertEqual(sheet.gaps, 0)
+        for _ in 0..<3 {
+            var z: CGFloat = 1
+            while z < 6 { look(z); XCTAssertEqual(sheet.gaps, 0, "zooming in at \(z)"); RunLoop.main.run(until: Date().addingTimeInterval(0.008)); z *= 1.12 }
+            wait(upTo: 10) { sheet.isUpToDate }
+            // Out faster than new tiles can be drawn.
+            while z > 0.4 { look(z); XCTAssertEqual(sheet.gaps, 0, "zooming out at \(z)"); RunLoop.main.run(until: Date().addingTimeInterval(0.004)); z /= 1.2 }
+            wait(upTo: 10) { sheet.isUpToDate }
+            XCTAssertEqual(sheet.gaps, 0)
+        }
+        // Still there after what isn't needed was let go.
+        RunLoop.main.run(until: Date().addingTimeInterval(1.6))
+        look(0.5)
+        XCTAssertEqual(sheet.gaps, 0)
+        XCTAssertFalse((sheet.root.sublayers ?? []).isEmpty)
+    }
+
+    /// Writing more must not take away the ink that's already there.
+    func testInkStaysWhileWriting() {
+        let size = CGSize(width: 768, height: 1024)
+        let sheet = InkTileSheet(part: .all)
+        sheet.setBounds(CGRect(origin: .zero, size: size))
+        var s = page(size)
+        sheet.setContent(s, hidden: [], dark: false)
+        sheet.look(at: CGRect(origin: .zero, size: size), scale: 2)
+        wait(upTo: 10) { sheet.isUpToDate }
+        for i in 0..<20 {
+            let new = line(CGPoint(x: 100, y: 40 + i * 30), CGPoint(x: 500, y: 60 + i * 30))
+            s.append(new)
+            sheet.setContent(s, hidden: [], dark: false)
+            sheet.invalidate(new.bounds)
+            XCTAssertEqual(sheet.gaps, 0)
+            var drawn = false
+            sheet.whenDrawn(new.bounds) { drawn = true }
+            wait(upTo: 3) { drawn }
+            XCTAssertTrue(drawn)
+        }
+        sheet.setContent([], hidden: [], dark: false)
+        XCTAssertTrue((sheet.root.sublayers ?? []).isEmpty)
+    }
+
+    func testHighlightsAreMultiplied() {
+        let size = CGSize(width: 400, height: 400)
+        let v = HighlightTileView(frame: CGRect(origin: .zero, size: size))
+        v.tiles.setBounds(CGRect(origin: .zero, size: size))
+        v.update(strokes: page(size, style: .highlighter), hidden: [], dark: false, multiply: true)
+        v.tiles.look(at: CGRect(origin: .zero, size: size), scale: 2)
+        wait(upTo: 10) { v.tiles.isUpToDate }
+        let layers = v.tiles.root.sublayers ?? []
+        XCTAssertFalse(layers.isEmpty)
+        XCTAssertTrue(layers.allSatisfy { ($0.compositingFilter as? String) == "multiplyBlendMode" })
+        XCTAssertFalse(v.isHidden)
+    }
+
+    // MARK: Taps
+
+    func testUndoNeedsTwoFingersTwice() {
+        let store = LibraryStore()
+        let nb = store.createNotebook(title: "Test pages", folderId: nil, cover: CoverStyle(paletteIndex: 0, pattern: .plain),
+                                      template: .ruled, paper: .white)
+        defer { store.deleteNotebook(nb.id) }
+        let vc = PagesViewController(store: store, notebook: nb, layout: .vertical)
+        vc.loadViewIfNeeded()
+        let taps = (vc.view.gestureRecognizers ?? []).compactMap { $0 as? UITapGestureRecognizer }
+        XCTAssertTrue(taps.contains { $0.numberOfTouchesRequired == 2 && $0.numberOfTapsRequired == 2 })
+        XCTAssertFalse(taps.contains { $0.numberOfTouchesRequired == 2 && $0.numberOfTapsRequired == 1 })
+        XCTAssertTrue(taps.contains { $0.numberOfTouchesRequired == 3 && $0.numberOfTapsRequired == 1 })
+        let now = Date()
+        XCTAssertFalse(DrawingSurfaceController.tapMayUndo(lastMoved: now.addingTimeInterval(-0.2), now: now))
+        XCTAssertTrue(DrawingSurfaceController.tapMayUndo(lastMoved: now.addingTimeInterval(-2), now: now))
+        func scrolls(_ v: UIView) -> [UIScrollView] { (v is UIScrollView ? [v as! UIScrollView] : []) + v.subviews.flatMap(scrolls) }
+        let list = scrolls(vc.view)
+        XCTAssertFalse(list.isEmpty)
+        XCTAssertTrue(list.allSatisfy { !$0.scrollsToTop })
+    }
+
+    // MARK: Canvas
+
+    func testMinimapPlaces() {
+        let world = CGRect(x: -500, y: 200, width: 4000, height: 1000)
+        let size = CGSize(width: 208, height: 146)
+        for p in [CGPoint(x: 0, y: 700), CGPoint(x: 3000, y: 300), CGPoint(x: -400, y: 1100)] {
+            let m = CanvasMap.onMap(CGRect(origin: p, size: .zero), world: world, size: size).origin
+            let back = CanvasMap.onBoard(m, world: world, size: size)
+            XCTAssertEqual(back.x, p.x, accuracy: 0.01)
+            XCTAssertEqual(back.y, p.y, accuracy: 0.01)
+        }
+        let w = CanvasMap.world(content: CGRect(x: 0, y: 0, width: 10, height: 10), viewport: CGRect(x: 900, y: 0, width: 100, height: 100))
+        XCTAssertTrue(w.contains(CGRect(x: 0, y: 0, width: 1000, height: 100)))
+    }
+
+    /// Getting lost, coming back, going up and left past the old edge, and reopening in the same place.
+    func testCanvasFindsNotesAgain() {
+        let store = LibraryStore()
+        let nb = store.createNotebook(title: "Test board", folderId: nil, cover: CoverStyle(paletteIndex: 0, pattern: .plain),
+                                      template: .dotted, paper: .white, kind: .canvas)
+        defer { store.deleteNotebook(nb.id) }
+        let notes = line(CGPoint(x: 9000, y: 9000), CGPoint(x: 9300, y: 9100))
+        store.saveDrawing(InkDrawing(strokes: [notes]), notebookId: nb.id, pageId: nb.pages[0])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
+        func open() -> CanvasViewController {
+            let vc = CanvasViewController(store: store, notebook: nb)
+            window.rootViewController = vc
+            window.isHidden = false
+            vc.view.frame = window.bounds
+            vc.view.layoutIfNeeded()
+            return vc
+        }
+        var vc = open()
+        XCTAssertFalse(vc.map.lost)
+        XCTAssertTrue(vc.map.viewport.intersects(notes.bounds))
+        let far = CGPoint(x: -7000, y: -3000)
+        vc.go(to: far, animated: false)
+        XCTAssertEqual(vc.map.viewport.midX, far.x, accuracy: 2)
+        XCTAssertEqual(vc.map.viewport.midY, far.y, accuracy: 2)
+        XCTAssertTrue(vc.map.lost)
+        vc.saveAll()
+        vc = open()
+        XCTAssertEqual(vc.map.viewport.midX, far.x, accuracy: 3)
+        XCTAssertTrue(vc.map.lost)
+        vc.showNotes()
+        wait(upTo: 2) { !vc.map.lost }
+        XCTAssertTrue(vc.map.viewport.contains(CGPoint(x: notes.bounds.midX, y: notes.bounds.midY)))
+        window.isHidden = true
+    }
+
+    // MARK: Study
+
+    private var utc: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        c.firstWeekday = 2
+        return c
+    }
+
+    private func date(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
+
+    func testStudySums() {
+        let c = utc
+        let parts = StudyMath.split(from: date("2026-12-23T23:40:00Z"), to: date("2026-12-24T00:10:00Z"), calendar: c)
+        XCTAssertEqual(parts.map(\.seconds), [1200, 600])
+        func e(_ s: String, _ m: Double) -> StudyEntry { StudyEntry(start: date(s), seconds: m * 60) }
+        let t = StudyMath.totals([e("2026-12-20T10:00:00Z", 25), e("2026-12-22T10:00:00Z", 25), e("2026-12-23T10:00:00Z", 10),
+                                  e("2026-12-23T12:00:00Z", 15)], calendar: c)
+        XCTAssertEqual(t[date("2026-12-23T00:00:00Z")], 1500)
+        XCTAssertEqual(StudyMath.streak(t, today: date("2026-12-24T09:00:00Z"), calendar: c), 2)
+        XCTAssertEqual(StudyMath.streak(t, today: date("2026-12-23T09:00:00Z"), calendar: c), 2)
+        XCTAssertEqual(StudyMath.streak(t, today: date("2026-12-25T09:00:00Z"), calendar: c), 0)
+        let w = StudyMath.week(0, today: date("2026-12-24T09:00:00Z"), calendar: c)
+        XCTAssertEqual(w.first, date("2026-12-21T00:00:00Z"))
+        XCTAssertEqual(w.last, date("2026-12-27T00:00:00Z"))
+        XCTAssertEqual(StudyMath.week(-1, today: date("2026-12-24T09:00:00Z"), calendar: c).first, date("2026-12-14T00:00:00Z"))
+        XCTAssertEqual(StudyMath.text(85 * 60), "1 h 25 min")
+    }
+
+    /// Stopping early keeps the time but isn't a full session; another notebook starts a new entry.
+    func testTimerFillsTheLog() {
+        let log = StudyLog.shared, timer = Pomodoro.shared
+        let before = Set(log.entries.map(\.id))
+        defer { for e in log.entries where !before.contains(e.id) { log.remove(e.id) } }
+        let a = UUID(), b = UUID()
+        timer.resetAll()
+        timer.focusSeconds = 14
+        timer.working(in: (a, "A"))
+        timer.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(6))
+        timer.working(in: (b, "B"))
+        RunLoop.main.run(until: Date().addingTimeInterval(9))
+        var new = log.entries.filter { !before.contains($0.id) }
+        XCTAssertEqual(new.map(\.notebook), [a, b])
+        XCTAssertEqual(new.map(\.full), [false, true])
+        XCTAssertEqual(new.reduce(0) { $0 + $1.seconds }, 14, accuracy: 0.5)
+        XCTAssertEqual(timer.sessions, 1)
+        XCTAssertEqual(timer.phase, .shortBreak)
+        // Skipping one isn't a session.
+        timer.select(.focus)
+        timer.start()
+        RunLoop.main.run(until: Date().addingTimeInterval(6))
+        timer.skip()
+        new = log.entries.filter { !before.contains($0.id) }
+        XCTAssertEqual(new.count, 3)
+        XCTAssertFalse(new[2].full)
+        XCTAssertEqual(timer.sessions, 1)
+        timer.working(in: nil, closing: b)
+        timer.focusSeconds = 25 * 60
+        timer.resetAll()
+    }
+}

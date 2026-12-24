@@ -35,7 +35,7 @@ final class Pomodoro: ObservableObject {
     /// Focus sessions finished in the current round of four.
     @Published private(set) var sessions = 0
     /// Set for a moment when a phase ends, so the editor can say so.
-    @Published var finished: Phase?
+    private(set) var finished: Phase?
 
     /// Lengths in seconds (typed as minutes and seconds).
     @Published var focusSeconds: Int = 25 * 60 { didSet { durationsChanged() } }
@@ -50,7 +50,16 @@ final class Pomodoro: ObservableObject {
     private let defaults = UserDefaults.standard
     private static let key = "folio.pomodoro"
 
+    /// When the focus time being counted now began, and the notebook it counts for.
+    private var focusStart: Date?
+    private var focusNotebook: UUID?
+    private var focusTitle: String?
+    /// The notebook open right now.
+    private var openNotebook: (id: UUID, title: String)?
+
     var isRunning: Bool { endDate != nil }
+    /// Counting focus time right now.
+    var isFocusing: Bool { isRunning && phase == .focus }
     /// Running, or paused part-way through.
     var isActive: Bool { isRunning || remaining < duration(of: phase) - 0.5 }
 
@@ -86,6 +95,11 @@ final class Pomodoro: ObservableObject {
             longSeconds = d["longS"] as? Int ?? (d["long"] as? Int ?? 15) * 60
             remaining = d["remaining"] as? Double ?? TimeInterval(focusSeconds)
             if let end = d["end"] as? Double { endDate = Date(timeIntervalSince1970: end) }
+            if endDate != nil, phase == .focus, let start = d["focusStart"] as? Double {
+                focusStart = Date(timeIntervalSince1970: start)
+                focusNotebook = (d["focusNotebook"] as? String).flatMap { UUID(uuidString: $0) }
+                focusTitle = d["focusTitle"] as? String
+            }
         }
         loading = false
         refresh()
@@ -101,6 +115,7 @@ final class Pomodoro: ObservableObject {
         guard !isRunning else { return }
         if remaining <= 0 { remaining = duration(of: phase) }
         endDate = Date().addingTimeInterval(remaining)
+        beginCounting()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         schedule()
         save()
@@ -108,6 +123,7 @@ final class Pomodoro: ObservableObject {
 
     func pause() {
         guard let endDate else { return }
+        stopCounting()
         remaining = max(0, endDate.timeIntervalSinceNow)
         self.endDate = nil
         schedule()
@@ -118,6 +134,7 @@ final class Pomodoro: ObservableObject {
 
     /// Back to the start of the current phase.
     func reset() {
+        stopCounting()
         endDate = nil
         remaining = duration(of: phase)
         schedule()
@@ -126,6 +143,7 @@ final class Pomodoro: ObservableObject {
 
     /// Reset everything: a fresh round of four, starting with focus.
     func resetAll() {
+        stopCounting()
         endDate = nil
         phase = .focus
         sessions = 0
@@ -135,6 +153,7 @@ final class Pomodoro: ObservableObject {
     }
 
     func select(_ p: Phase) {
+        stopCounting()
         endDate = nil
         phase = p
         remaining = duration(of: p)
@@ -142,8 +161,46 @@ final class Pomodoro: ObservableObject {
         save()
     }
 
-    /// Ends the current phase now and moves on to the next one.
+    /// Ends the current phase now and moves on to the next one (an unfinished focus session isn't
+    /// counted as one of the four, but its minutes are kept in Study).
     func skip() { advance(counted: false) }
+
+    // MARK: Study time
+
+    /// A notebook was opened (or, with nil, `closing` was closed): focus time from here on counts for it.
+    func working(in notebook: (id: UUID, title: String)?, closing: UUID? = nil) {
+        if notebook == nil, let closing, openNotebook?.id != closing { return }
+        guard openNotebook?.id != notebook?.id else { return }
+        openNotebook = notebook
+        guard isFocusing else { return }
+        stopCounting()
+        beginCounting()
+        save()
+    }
+
+    /// The focus time running now, which isn't in the log yet.
+    func liveEntry(at now: Date) -> StudyEntry? {
+        guard isFocusing, let start = focusStart else { return nil }
+        let end = min(now, endDate ?? now)
+        guard end > start else { return nil }
+        return StudyEntry(start: start, seconds: end.timeIntervalSince(start), notebook: focusNotebook, title: focusTitle)
+    }
+
+    private func beginCounting() {
+        guard isFocusing else { return }
+        focusStart = Date()
+        focusNotebook = openNotebook?.id
+        focusTitle = openNotebook?.title
+    }
+
+    /// Puts the focus time so far in the Study log.
+    private func stopCounting(finished: Bool = false) {
+        guard let start = focusStart else { return }
+        focusStart = nil
+        // It may have ended while the app was closed: never count past the end.
+        let end = min(Date(), endDate ?? Date())
+        StudyLog.shared.add(from: start, to: end, notebook: focusNotebook, title: focusTitle, full: finished)
+    }
 
     // MARK: Internals
 
@@ -165,8 +222,9 @@ final class Pomodoro: ObservableObject {
     private func advance(counted: Bool) {
         let ended = phase
         let wasRunning = isRunning
+        stopCounting(finished: counted && wasRunning)
         if ended == .focus {
-            sessions += 1
+            if counted { sessions += 1 }
             phase = sessions >= 4 ? .longBreak : .shortBreak
         } else {
             if ended == .longBreak { sessions = 0 }
@@ -217,13 +275,22 @@ final class Pomodoro: ObservableObject {
         var d: [String: Any] = ["phase": phase.rawValue, "sessions": sessions, "remaining": remaining,
                                 "focusS": focusSeconds, "shortS": shortSeconds, "longS": longSeconds]
         if let endDate { d["end"] = endDate.timeIntervalSince1970 }
+        if let focusStart {
+            d["focusStart"] = focusStart.timeIntervalSince1970
+            d["focusNotebook"] = focusNotebook?.uuidString
+            d["focusTitle"] = focusTitle
+        }
         defaults.set(d, forKey: Self.key)
     }
 }
 
-/// The timer's popover: phase, a countdown ring, start/pause, and the session lengths.
+/// The timer's popover: phase, a countdown ring, start/pause, today's focus time and the session lengths.
 struct PomodoroPanel: View {
     @ObservedObject var timer: Pomodoro
+    /// The Study page shows this panel too, and doesn't need a way to itself.
+    var showsStudy = true
+    @ObservedObject private var log = StudyLog.shared
+    @State private var showStudy = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -245,32 +312,32 @@ struct PomodoroPanel: View {
             // Once a second (every half second kept the screen redrawing nonstop).
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 ZStack {
-                    Circle().stroke(Color.white.opacity(0.1), lineWidth: 12)
+                    Circle().stroke(Color.primary.opacity(0.1), lineWidth: 12)
                     Circle()
                         .trim(from: 0, to: max(0.001, 1 - timer.progress(at: ctx.date)))
                         .stroke(timer.phase.color, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(timer.isRunning ? .linear(duration: 1) : nil, value: timer.progress(at: ctx.date))
-                    VStack(spacing: 4) {
+                        .animation(timer.isRunning ? .linear(duration: 1) : Motion.smooth, value: timer.progress(at: ctx.date))
+                    VStack(spacing: 6) {
                         Text(Pomodoro.format(timer.timeLeft(at: ctx.date)))
-                            .font(.system(size: 46, weight: .semibold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 44, weight: .semibold).monospacedDigit())
                         Text(timer.isRunning ? timer.phase.title : (timer.isActive ? "Paused" : "Ready"))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(.secondary)
+                        // Focus sessions in this round of four.
+                        HStack(spacing: 7) {
+                            ForEach(0..<4, id: \.self) { i in
+                                Circle()
+                                    .fill(i < timer.sessions ? Pomodoro.Phase.focus.color : Color.primary.opacity(0.15))
+                                    .frame(width: 8, height: 8)
+                            }
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel("\(timer.sessions) of 4 focus sessions done")
                     }
                 }
-                .frame(width: 190, height: 190)
+                .frame(width: 196, height: 196)
             }
-
-            // Focus sessions in this round of four.
-            HStack(spacing: 8) {
-                ForEach(0..<4, id: \.self) { i in
-                    Circle()
-                        .fill(i < timer.sessions ? Pomodoro.Phase.focus.color : Color.white.opacity(0.15))
-                        .frame(width: 10, height: 10)
-                }
-            }
-            .accessibilityLabel("\(timer.sessions) of 4 focus sessions done")
 
             HStack(spacing: 12) {
                 round("arrow.counterclockwise", "Reset") { timer.reset() }
@@ -279,6 +346,7 @@ struct PomodoroPanel: View {
                           systemImage: timer.isRunning ? "pause.fill" : "play.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace))
                         .frame(width: 150, height: 50)
                         .background(Capsule().fill(timer.phase.color))
                         .contentShape(Capsule())
@@ -287,6 +355,8 @@ struct PomodoroPanel: View {
                 round("forward.end.fill", "Skip") { timer.skip() }
             }
 
+            if showsStudy { studyRow }
+
             VStack(spacing: 0) {
                 length("Focus", $timer.focusSeconds)
                 Divider().padding(.leading, 14)
@@ -294,7 +364,7 @@ struct PomodoroPanel: View {
                 Divider().padding(.leading, 14)
                 length("Long Break", $timer.longSeconds)
             }
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: "#1C1C1E")))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tileFill))
 
             if timer.sessions > 0 {
                 Button("Start a New Round") { timer.resetAll() }
@@ -302,21 +372,52 @@ struct PomodoroPanel: View {
             }
         }
         .padding(18)
-        .foregroundStyle(.white)
         .tint(timer.phase.color)
-        .animation(.snappy(duration: 0.2), value: timer.phase)
+        .animation(Motion.quick, value: timer.phase)
         .frame(width: 340)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
+    }
+
+    /// Today's focus time; tap for the Study page.
+    private var studyRow: some View {
+        Button { showStudy = true } label: {
+            TimelineView(.periodic(from: .now, by: timer.isFocusing ? 15 : 60)) { ctx in
+                let today = (log.totals[Calendar.current.startOfDay(for: ctx.date)] ?? 0)
+                    + (timer.liveEntry(at: ctx.date)?.seconds ?? 0)
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.bar.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Theme.action)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(StudyMath.text(today)) today").font(.body.weight(.medium))
+                        Text(log.goalMinutes > 0 ? "Goal: \(StudyMath.text(Double(log.goalMinutes) * 60))" : "No daily goal")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 58)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tileFill))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(scale: 0.97))
+        .accessibilityHint("Shows your study time")
+        .sheet(isPresented: $showStudy) { StudySheet() }
     }
 
     private func round(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.primary)
                 .frame(width: 50, height: 50)
-                .background(Circle().fill(Color.white.opacity(0.12)))
+                .background(Circle().fill(Color.primary.opacity(0.09)))
                 .contentShape(Circle())
         }
         .buttonStyle(PressableStyle(scale: 0.92))
@@ -333,9 +434,9 @@ struct PomodoroPanel: View {
             Text(title)
             Spacer()
             numberField(mins, focus: .init(title: title, part: 0))
-            Text("min").foregroundStyle(.white.opacity(0.55))
+            Text("min").foregroundStyle(.secondary)
             numberField(secs, focus: .init(title: title, part: 1))
-            Text("sec").foregroundStyle(.white.opacity(0.55))
+            Text("sec").foregroundStyle(.secondary)
         }
         .font(.body)
         .padding(.horizontal, 14)
@@ -358,7 +459,7 @@ struct PomodoroPanel: View {
             .focused($focused, equals: focus)
             .frame(width: 48, height: 34)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(focused == focus ? 0.16 : 0.08)))
+                .fill(Color.primary.opacity(focused == focus ? 0.14 : 0.07)))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(focused == focus ? timer.phase.color : Color.clear, lineWidth: 1.5))
     }
@@ -463,10 +564,8 @@ struct PomodoroBadge: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: timer.isActive)
-        .onChange(of: timer.finished) { _, f in
-            guard let f else { return }
-            onFinish(f)
-            timer.finished = nil
+        .onChange(of: timer.flashCount) { _, _ in
+            if let f = timer.finished { onFinish(f) }
         }
     }
 }

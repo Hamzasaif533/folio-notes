@@ -60,7 +60,7 @@ final class SelectionMenuView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor(hex: "#2C2C2E").withAlphaComponent(0.96)
+        backgroundColor = Theme.panelColor
         layer.cornerRadius = 22
         layer.cornerCurve = .continuous
         layer.shadowColor = UIColor.black.cgColor
@@ -84,7 +84,7 @@ final class SelectionMenuView: UIView {
         let dup = button("plus.square.on.square", label: "Duplicate")
         dup.addAction(UIAction { [weak self] _ in self?.onDuplicate?() }, for: .touchUpInside)
         let del = button("trash", label: "Delete")
-        del.tintColor = UIColor(red: 1, green: 0.42, blue: 0.40, alpha: 1)
+        del.tintColor = UIColor(Theme.danger)
         del.addAction(UIAction { [weak self] _ in self?.onDelete?() }, for: .touchUpInside)
         [color, dup, del].forEach { stack.addArrangedSubview($0) }
     }
@@ -94,7 +94,7 @@ final class SelectionMenuView: UIView {
     private func button(_ symbol: String, label: String) -> UIButton {
         let b = UIButton(type: .system)
         b.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
-        b.tintColor = .white
+        b.tintColor = .label
         b.accessibilityLabel = label
         b.widthAnchor.constraint(equalToConstant: 48).isActive = true
         b.heightAnchor.constraint(equalToConstant: 44).isActive = true

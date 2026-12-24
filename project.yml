@@ -63,3 +63,29 @@ targets:
         TARGETED_DEVICE_FAMILY: "2"
         ENABLE_PREVIEWS: NO
         CODE_SIGN_STYLE: Manual
+
+  # Checks run by .github/workflows/tests.yml; not part of the app.
+  FolioTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Folio
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "2"
+
+schemes:
+  Folio:
+    build:
+      targets:
+        Folio: all
+  FolioTests:
+    build:
+      targets:
+        Folio: all
+        FolioTests: [test]
+    test:
+      targets: [FolioTests]

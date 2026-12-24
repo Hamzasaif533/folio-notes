@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case all, starred, unfiled, trash, folders, review
+    case all, starred, unfiled, trash, folders, review, study
     case folder(UUID)
 }
 
@@ -15,7 +15,6 @@ struct LibraryView: View {
     @State private var folderSheet: FolderSheetMode?
     @State private var deletingFolder: Folder?
     @State private var didRunDemo = false
-    @Namespace private var zoomNS
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -29,7 +28,6 @@ struct LibraryView: View {
         } detail: {
             NavigationStack {
                 NotesGridView(selection: $selection,
-                              zoomNS: zoomNS,
                               onOpen: open,
                               onNewNotebook: { notebookSheet = .create(folderId: $0, kind: $1) },
                               onQuickNote: quickNote,
@@ -41,9 +39,9 @@ struct LibraryView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .fullScreenCover(item: $openNotebook) { nb in
-            // No zoom transition here: on iPadOS 18+ it lets a pinch or swipe
-            // close the notebook. Only the back arrow leaves the editor.
-            EditorRoot(start: nb, onSwitch: { other in switchNotebook(to: other) })
+            // Not iPadOS's zoom transition: it lets a pinch or swipe close the notebook.
+            // Only the back arrow leaves the editor (NotebookZoom does the moving).
+            EditorRoot(start: nb, onExit: { id in NotebookZoom.close(id) { openNotebook = nil } })
                 .id(nb.id)
                 .environmentObject(store)
                 .environmentObject(tools)
@@ -72,13 +70,8 @@ struct LibraryView: View {
     }
 
     private func open(_ nb: Notebook) {
-        openNotebook = store.notebook(nb.id) ?? nb
-    }
-
-    /// From the editor's "All Notes" panel: close this notebook and open another.
-    private func switchNotebook(to nb: Notebook) {
-        openNotebook = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { open(nb) }
+        guard openNotebook == nil else { return }
+        NotebookZoom.open(nb.id) { openNotebook = store.notebook(nb.id) ?? nb }
     }
 
     /// Creates a notebook (or canvas) with default settings and opens it straight away.
@@ -188,14 +181,18 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
                 .padding(.horizontal, 4)
 
-                // Spaced repetition: notebooks due today or overdue.
-                tile(.review, title: "Review", icon: "calendar.badge.clock", tint: .orange, count: store.dueReviewCount)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    tile(.all, title: "All Notes", icon: "house", tint: .primary, count: store.activeNotebooks.count)
-                    tile(.starred, title: "Starred", icon: "star", tint: .yellow, count: store.starredNotebooks.count)
-                    tile(.unfiled, title: "Unfiled", icon: "tray", tint: Theme.action, count: store.unfiledNotebooks.count)
+                    tile(.all, title: "All Notes", icon: "books.vertical.fill", tint: Theme.accent, count: store.activeNotebooks.count)
+                    tile(.starred, title: "Starred", icon: "star.fill", tint: Color(hex: "#E0A100"), count: store.starredNotebooks.count)
+                    // Focus time from the Pomodoro timer.
+                    StudyTile(selected: selection == .study) { minutes in
+                        tile(.study, title: "Study", icon: "chart.bar.fill", tint: Color(hex: "#3A7BD5"), count: 0, detail: minutes)
+                    }
+                    // Spaced repetition: notebooks due today or overdue.
+                    tile(.review, title: "Review", icon: "calendar.badge.clock", tint: Color(hex: "#E8743B"), count: store.dueReviewCount)
+                    tile(.unfiled, title: "Unfiled", icon: "tray.fill", tint: Color(hex: "#2E9E8F"), count: store.unfiledNotebooks.count)
                         .libraryDropTarget(.folder(nil), store: store, cornerRadius: 18)
-                    tile(.trash, title: "Trash", icon: "trash", tint: .secondary, count: store.trashedNotebooks.count)
+                    tile(.trash, title: "Trash", icon: "trash.fill", tint: Color(hex: "#7A8699"), count: store.trashedNotebooks.count)
                         .libraryDropTarget(.trash, store: store, cornerRadius: 18)
                 }
 
@@ -252,34 +249,37 @@ struct SidebarView: View {
         .background(Theme.sidebarPanel.ignoresSafeArea())
     }
 
-    private func tile(_ item: SidebarItem, title: String, icon: String, tint: Color, count: Int) -> some View {
+    private func tile(_ item: SidebarItem, title: String, icon: String, tint: Color, count: Int, detail: String? = nil) -> some View {
         let selected = selection == item
         return Button { withAnimation(.snappy(duration: 0.28)) { selection = item } } label: {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
+                HStack(alignment: .center) {
                     Image(systemName: icon)
-                        .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(selected ? Color.white : tint)
-                    Spacer()
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(.system(size: 16, weight: .medium).monospacedDigit())
-                            .foregroundStyle(selected ? Color.white : Color.secondary)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(selected ? tint : Color.white)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(selected ? Color.white : tint))
+                    Spacer(minLength: 4)
+                    if let label = detail ?? (count > 0 ? "\(count)" : nil) {
+                        Text(label)
+                            .font(.system(size: detail == nil ? 20 : 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .lineLimit(1)
+                            .contentTransition(.numericText())
                     }
                 }
-                Spacer(minLength: 16)
+                Spacer(minLength: 10)
                 Text(title)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
                 if selected {
-                    shape.fill(LinearGradient(colors: [Theme.accent, Theme.accent.opacity(0.78)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .shadow(color: Theme.accent.opacity(0.35), radius: 8, y: 4)
+                    shape.fill(tint)
+                        .shadow(color: tint.opacity(0.35), radius: 8, y: 4)
                 } else {
                     shape.fill(Theme.tileFill)
                         .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
@@ -288,6 +288,7 @@ struct SidebarView: View {
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.95))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// Folders whose parents are all open in the sidebar.
@@ -416,6 +417,27 @@ struct FolderMenu: View {
     }
 }
 
+/// Feeds the Study tile today's focus time, so only that tile redraws as it grows.
+private struct StudyTile<Tile: View>: View {
+    let selected: Bool
+    @ViewBuilder let tile: (String?) -> Tile
+    @ObservedObject private var log = StudyLog.shared
+    @ObservedObject private var timer = Pomodoro.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+            let s = (log.totals[Calendar.current.startOfDay(for: ctx.date)] ?? 0)
+                + (timer.liveEntry(at: ctx.date)?.seconds ?? 0)
+            tile(s >= 60 ? short(s) : nil)
+        }
+    }
+
+    private func short(_ s: Double) -> String {
+        let m = Int(s / 60)
+        return m < 60 ? "\(m) min" : "\(m / 60)h \(m % 60)m"
+    }
+}
+
 // MARK: - Notes grid
 
 struct NotesGridView: View {
@@ -423,7 +445,6 @@ struct NotesGridView: View {
     @EnvironmentObject var tools: ToolState
     @EnvironmentObject var themes: ThemeCenter
     @Binding var selection: SidebarItem
-    var zoomNS: Namespace.ID? = nil
     let onOpen: (Notebook) -> Void
     let onNewNotebook: (UUID?, NotebookKind) -> Void
     let onQuickNote: (NotebookKind) -> Void
@@ -458,6 +479,7 @@ struct NotesGridView: View {
         case .unfiled: return "Unfiled"
         case .trash: return "Trash"
         case .review: return "Review"
+        case .study: return "Study"
         case .folders: return "Folders"
         case .folder(let id): return store.folder(id)?.name ?? "Folder"
         }
@@ -466,7 +488,7 @@ struct NotesGridView: View {
     private var items: [Notebook] {
         let base: [Notebook]
         switch selection {
-        case .all, .folders: base = store.activeNotebooks
+        case .all, .folders, .study: base = store.activeNotebooks
         case .starred: base = store.starredNotebooks
         case .unfiled: base = store.unfiledNotebooks
         case .trash: base = store.trashedNotebooks
@@ -479,6 +501,20 @@ struct NotesGridView: View {
         }
         // Reviews stay in the order they're due.
         return selection == .review ? filtered : store.sorted(filtered, by: sort)
+    }
+
+    /// "24 notebooks", under the title.
+    private var subtitle: String? {
+        guard query.isEmpty, selection != .study else { return nil }
+        if selection == .folders {
+            let n = store.folders.count
+            return n == 0 ? nil : (n == 1 ? "1 folder" : "\(n) folders")
+        }
+        let n = items.count
+        guard n > 0 else { return nil }
+        let words = n == 1 ? "1 notebook" : "\(n) notebooks"
+        if selection == .review, store.dueReviewCount > 0 { return words + " · \(store.dueReviewCount) due" }
+        return words
     }
 
     private var currentFolderId: UUID? {
@@ -496,6 +532,12 @@ struct NotesGridView: View {
                     Text(title)
                         .font(.system(size: 40, weight: .regular, design: .serif))
                         .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                    }
                 }
                 .padding(.top, 2)
 
@@ -506,7 +548,9 @@ struct NotesGridView: View {
                     }
                 }
                 Group {
-                    if selection == .folders && query.isEmpty {
+                    if selection == .study && query.isEmpty {
+                        StudyView()
+                    } else if selection == .folders && query.isEmpty {
                         if store.subfolders(of: nil).isEmpty { emptyState } else { foldersGrid(parent: nil) }
                     } else if let id = currentFolderId {
                         let hasSubfolders = !store.subfolders(of: id).isEmpty
@@ -525,6 +569,8 @@ struct NotesGridView: View {
                     }
                 }
                 .id(selection)
+                // A new section rises into place while the old one fades.
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 14)), removal: .opacity))
             }
             .padding(.horizontal, 32)
             .padding(.bottom, 40)
@@ -556,7 +602,7 @@ struct NotesGridView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if selection != .folders && !items.isEmpty || selecting {
+                if selection != .folders && !(selection == .study && query.isEmpty) && !items.isEmpty || selecting {
                     Button(selecting ? "Done" : "Select") {
                         selecting.toggle()
                         picked = []
@@ -759,7 +805,7 @@ struct NotesGridView: View {
                         onOpen(nb)
                     }
                 } label: {
-                    NotebookTile(notebook: nb, zoomNS: zoomNS,
+                    NotebookTile(notebook: nb, opensFromHere: true,
                                  note: searchHit(nb).map { "Found on page \($0 + 1)" }
                                     ?? nb.review.map { ReviewState.dueText($0.due) },
                                  noteAlert: searchHit(nb) == nil && (nb.review?.isDue() ?? false))
@@ -778,7 +824,7 @@ struct NotesGridView: View {
                 // Drag it onto a folder (while selecting, all the picked notebooks go together).
                 .draggable(LibraryDrag.payload(notebooks: selecting && picked.contains(nb.id)
                                                ? items.map(\.id).filter { picked.contains($0) } : [nb.id])) {
-                    NotebookTile(notebook: nb, zoomNS: nil)
+                    NotebookTile(notebook: nb)
                         .frame(width: 130)
                         .overlay(alignment: .topTrailing) {
                             if selecting && picked.count > 1 && picked.contains(nb.id) {
@@ -942,15 +988,43 @@ struct NotesGridView: View {
 
     private var emptyState: some View {
         VStack(spacing: 14) {
-            Image(systemName: selection == .trash ? "trash" : (selection == .starred ? "star" : "book.closed"))
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.secondary)
+            Image(systemName: emptyIcon)
+                .font(.system(size: 38, weight: .regular))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 96, height: 96)
+                .background(Circle().fill(Theme.accent.opacity(0.13)))
             Text(emptyText)
                 .font(.headline)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            if query.isEmpty, [.all, .unfiled].contains(selection) || currentFolderId != nil {
+                Button { onNewNotebook(currentFolderId, .paged) } label: {
+                    Label("New Notebook", systemImage: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .frame(height: 44)
+                        .background(Capsule().fill(Theme.action))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressableStyle(scale: 0.95))
+                .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 120)
+    }
+
+    private var emptyIcon: String {
+        if !query.isEmpty { return "magnifyingglass" }
+        switch selection {
+        case .trash: return "trash"
+        case .starred: return "star"
+        case .review: return "calendar.badge.clock"
+        case .folders: return "folder"
+        default: return "book.closed"
+        }
     }
 
     private var emptyText: String {
@@ -958,7 +1032,7 @@ struct NotesGridView: View {
         switch selection {
         case .trash: return "Trash is empty"
         case .starred: return "Star a notebook to see it here"
-        case .review: return "Open a notebook, then ⋯ › Review, to have Folio tell you when to go over it again"
+        case .review: return "To plan a review, open a notebook and tap ••• › Review. Folio then tells you when to go over it again."
         case .folders: return "No folders"
         default: return "No notebooks"
         }
@@ -1042,12 +1116,13 @@ struct NewMenu: View {
                 Divider().padding(.leading, 52)
                 row("Paste PDF from Clipboard", "doc.on.clipboard", onPaste)
             }
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .background(Theme.tileFill)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .padding(14)
         .frame(width: 380)
         .presentationCompactAdaptation(.popover)
-        .solidPopover()
+        .themedPanel()
     }
 
     private func tile(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -1062,7 +1137,7 @@ struct NewMenu: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 92)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.tileFill))
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(PressableStyle(scale: 0.94))
@@ -1083,11 +1158,11 @@ struct NewMenu: View {
             .frame(height: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowStyle())
     }
 }
 
-/// Filled cyan "+ New" button (tinted Liquid Glass on iPadOS 26).
+/// Filled "+ New" button (tinted Liquid Glass on iPadOS 26).
 struct ProminentButton: View {
     let title: String
     let systemImage: String

@@ -11,7 +11,7 @@ enum EditorAction {
     case splitScreen, addSpace, review, layers
 }
 
-// MARK: - Dark menu building blocks (Noteshelf-style)
+// MARK: - Menu building blocks
 
 private var menuAccent: Color { Theme.action }
 
@@ -19,7 +19,8 @@ struct MenuBlock<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: "#1C1C1E")))
+            .background(Theme.tileFill)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -36,7 +37,16 @@ struct MenuRow: View {
     var body: some View {
         Button(action: action) { MenuRowLabel(icon: icon, title: title, detail: detail, chevron: chevron,
                                               destructive: destructive, on: on, divider: divider) }
-            .buttonStyle(.plain)
+            .buttonStyle(RowStyle())
+    }
+}
+
+/// A menu row lights up while pressed.
+struct RowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color.primary.opacity(configuration.isPressed ? 0.08 : 0))
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -54,31 +64,31 @@ struct MenuRowLabel: View {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 19))
-                    .foregroundStyle(destructive ? Color(red: 1, green: 0.42, blue: 0.40) : menuAccent)
+                    .foregroundStyle(destructive ? Theme.danger : menuAccent)
                     .frame(width: 26)
                 Text(title)
                     .font(.system(size: 17))
-                    .foregroundStyle(destructive ? Color(red: 1, green: 0.42, blue: 0.40) : Color.white)
+                    .foregroundStyle(destructive ? Theme.danger : Color.primary)
                 Spacer(minLength: 8)
                 if let detail {
-                    Text(detail).font(.system(size: 16)).foregroundStyle(.white.opacity(0.5))
+                    Text(detail).font(.system(size: 16)).foregroundStyle(.secondary)
                 }
                 if let on {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 20))
-                        .foregroundStyle(on ? menuAccent : Color.white.opacity(0.35))
+                        .foregroundStyle(on ? menuAccent : Color.primary.opacity(0.35))
                 }
                 if chevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(.tertiary)
                 }
             }
             .padding(.horizontal, 16)
-            .frame(height: 54)
+            .frame(height: 52)
             .contentShape(Rectangle())
             if divider {
-                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5).padding(.leading, 56)
+                Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5).padding(.leading, 56)
             }
         }
     }
@@ -87,12 +97,12 @@ struct MenuRowLabel: View {
 struct MenuHeader: View {
     let text: String
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(.white.opacity(0.5))
+        Text(text)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 16)
-            .padding(.top, 10)
+            .padding(.leading, 6)
+            .padding(.top, 8)
     }
 }
 
@@ -108,6 +118,7 @@ struct AddMenu: View {
     private enum Sub { case emoji, stickers }
     @State private var tab: Tab = .page
     @State private var sub: Sub?
+    @Namespace private var tabNS
 
     var body: some View {
         VStack(spacing: 14) {
@@ -119,7 +130,7 @@ struct AddMenu: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(menuAccent)
                     Spacer()
-                    Text(sub == .emoji ? "Emojis" : "Stickers").font(.headline).foregroundStyle(.white)
+                    Text(sub == .emoji ? "Emojis" : "Stickers").font(.headline).foregroundStyle(Color.primary)
                     Spacer()
                     Color.clear.frame(width: 60, height: 1)
                 }
@@ -133,6 +144,8 @@ struct AddMenu: View {
                 tabs
                 ScrollView {
                     VStack(spacing: 14) { tabContent }
+                        .id(tab)
+                        .transition(.opacity)
                 }
                 .scrollIndicators(.hidden)
             }
@@ -140,31 +153,38 @@ struct AddMenu: View {
         .padding(16)
         .frame(width: 360, height: 470)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
         .onAppear { if isCanvas { tab = .media } }
     }
 
     private var tabs: some View {
         HStack(spacing: 4) {
-            if !isCanvas { tabButton(.page, "doc") }
-            tabButton(.media, "photo.on.rectangle")
-            tabButton(.tools, "paperclip")
+            if !isCanvas { tabButton(.page, "Page", "doc") }
+            tabButton(.media, "Insert", "photo.on.rectangle")
+            tabButton(.tools, "Tools", "paperclip")
         }
         .padding(4)
-        .background(Capsule().fill(Color.white.opacity(0.08)))
+        .background(Capsule().fill(Color.primary.opacity(0.08)))
     }
 
-    private func tabButton(_ t: Tab, _ icon: String) -> some View {
-        Button { withAnimation(.easeOut(duration: 0.18)) { tab = t } } label: {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.white)
+    private func tabButton(_ t: Tab, _ title: String, _ icon: String) -> some View {
+        Button { withAnimation(Motion.pop) { tab = t } } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tab == t ? Color.primary : Color.secondary)
                 .frame(maxWidth: .infinity)
-                .frame(height: 32)
-                .background(Capsule().fill(tab == t ? Color.white.opacity(0.22) : Color.clear))
+                .frame(height: 36)
+                .background {
+                    if tab == t {
+                        Capsule().fill(Theme.tileFill)
+                            .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+                            .matchedGeometryEffect(id: "tab", in: tabNS)
+                    }
+                }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(tab == t ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -254,7 +274,7 @@ struct StickerGrid: View {
                             .font(.system(size: 28, weight: .semibold))
                             .foregroundStyle(Color(hex: Self.colors[i % Self.colors.count]))
                             .frame(maxWidth: .infinity, minHeight: 54)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.06)))
                     }
                     .buttonStyle(PressableStyle())
                 }
@@ -267,6 +287,7 @@ struct StickerGrid: View {
 
 struct MoreMenu: View {
     let isCanvas: Bool
+    let title: String
     let pageLabel: String
     let bookmarked: Bool
     let inOutline: Bool
@@ -278,132 +299,181 @@ struct MoreMenu: View {
     var layersDetail: String? = nil
     @Binding var layout: PageLayout
     @Binding var inputMode: DrawingInput
-    @Binding var toolsDock: ToolbarDock
-    @Binding var colorsDock: ToolbarDock
     let onAction: (EditorAction) -> Void
 
     @State private var shareOpen = false
     @AppStorage("folio.snapPages") private var snapPages = false
+    @AppStorage("folio.minimap") private var minimapOpen = true
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 10) {
-                MenuBlock {
-                    MenuRow(icon: "square.and.arrow.up", title: "Share", chevron: true, divider: shareOpen || !isCanvas) {
-                        withAnimation(.easeOut(duration: 0.2)) { shareOpen.toggle() }
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 19, weight: .semibold)).lineLimit(1)
+                    Text(isCanvas ? "Infinite canvas" : "Page \(pageLabel)")
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 2)
+
+                // What you reach for most, one tap away.
+                LazyVGrid(columns: columns, spacing: 10) {
+                    MenuTile("Share", "square.and.arrow.up", on: shareOpen) {
+                        withAnimation(Motion.pop) { shareOpen.toggle() }
                     }
-                    if shareOpen {
-                        MenuRow(icon: "doc.richtext", title: isCanvas ? "Canvas as PDF" : "Notebook as PDF") { onAction(.sharePDF) }
-                        if !isCanvas {
-                            MenuRow(icon: "photo", title: "Page as PNG") { onAction(.sharePNG) }
-                            MenuRow(icon: "photo.badge.arrow.down", title: "Save Page to Photos") { onAction(.savePhoto) }
-                        }
-                    }
-                    if !isCanvas {
-                        MenuRow(icon: "doc.text.magnifyingglass", title: "Go to Page", detail: pageLabel, divider: false) {
-                            onAction(.goToPage)
-                        }
+                    if isCanvas {
+                        MenuTile("Background", "square.grid.3x3") { onAction(.chooseTemplate) }
+                        MenuTile("Minimap", "map", on: minimapOpen) { withAnimation(Motion.pop) { minimapOpen.toggle() } }
+                        MenuTile("Layers", "square.3.layers.3d") { onAction(.layers) }
+                        MenuTile("Reading", "book", on: readOnly) { onAction(.readOnly) }
+                        MenuTile("Split", "rectangle.split.2x1") { onAction(.splitScreen) }
+                    } else {
+                        MenuTile("Bookmark", bookmarked ? "bookmark.fill" : "bookmark", on: bookmarked) { onAction(.bookmark) }
+                        MenuTile("Go to Page", "doc.text.magnifyingglass") { onAction(.goToPage) }
+                        MenuTile("Template", "doc.text") { onAction(.chooseTemplate) }
+                        MenuTile("Zoom Box", "rectangle.and.text.magnifyingglass", on: zoomBoxOn) { onAction(.zoomBox) }
+                        MenuTile("Layers", "square.3.layers.3d") { onAction(.layers) }
+                        MenuTile("Reading", "book", on: readOnly) { onAction(.readOnly) }
+                        MenuTile("Split", "rectangle.split.2x1") { onAction(.splitScreen) }
                     }
                 }
 
-                MenuHeader(text: isCanvas ? "Canvas" : "Page")
-                MenuBlock {
-                    MenuRow(icon: "doc.text", title: isCanvas ? "Change Background" : "Change Template") { onAction(.chooseTemplate) }
-                    if !isCanvas {
-                        MenuRow(icon: bookmarked ? "bookmark.fill" : "bookmark",
-                                title: bookmarked ? "Remove Bookmark" : "Bookmark Page") { onAction(.bookmark) }
+                if shareOpen {
+                    MenuBlock {
+                        MenuRow(icon: "doc.richtext", title: isCanvas ? "Canvas as PDF" : "Notebook as PDF", divider: !isCanvas) {
+                            onAction(.sharePDF)
+                        }
+                        if !isCanvas {
+                            MenuRow(icon: "photo", title: "Page as PNG") { onAction(.sharePNG) }
+                            MenuRow(icon: "photo.badge.arrow.down", title: "Save Page to Photos", divider: false) { onAction(.savePhoto) }
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
+
+                if !isCanvas {
+                    MenuHeader(text: "Page")
+                    MenuBlock {
                         MenuRow(icon: "list.bullet.indent", title: inOutline ? "Rename in Outline" : "Add to Outline") { onAction(.outline) }
                         MenuRow(icon: "plus.square.on.square", title: "Duplicate Page") { onAction(.duplicatePage) }
-                        MenuRow(icon: "arrow.up.left.and.arrow.down.right.rectangle", title: "Add Space to Page") { onAction(.addSpace) }
-                        MenuRow(icon: "trash", title: "Delete page", destructive: true, divider: false) { onAction(.deletePage) }
-                    } else {
-                        MenuRow(icon: "trash", title: "Clear Canvas", destructive: true, divider: false) { onAction(.clearCanvas) }
+                        MenuRow(icon: "arrow.up.left.and.arrow.down.right.rectangle", title: "Add Space to Page", divider: false) { onAction(.addSpace) }
                     }
                 }
 
                 MenuHeader(text: isCanvas ? "Canvas" : "Notebook")
                 MenuBlock {
-                    if !isCanvas {
-                        MenuRow(icon: "rectangle.and.text.magnifyingglass", title: "Zoom Box", on: zoomBoxOn) { onAction(.zoomBox) }
-                    }
                     MenuRow(icon: "calendar.badge.clock", title: "Review", detail: reviewDetail ?? "Off", chevron: true) { onAction(.review) }
-                    MenuRow(icon: "square.3.layers.3d", title: "Layers", detail: layersDetail, chevron: true) { onAction(.layers) }
-                    MenuRow(icon: "book", title: "Reading Mode", on: readOnly) { onAction(.readOnly) }
-                    MenuRow(icon: "rectangle.split.2x1", title: "Split Screen") { onAction(.splitScreen) }
+                    if let layersDetail {
+                        MenuRow(icon: "square.3.layers.3d", title: "Writing On", detail: layersDetail, chevron: true) { onAction(.layers) }
+                    }
                     MenuRow(icon: "info.circle", title: "Get Info", chevron: true, divider: false) { onAction(.info) }
                 }
 
-                MenuHeader(text: "Settings")
+                MenuHeader(text: "View and Stylus")
                 MenuBlock {
                     if !isCanvas {
-                        settingRow(icon: "rectangle.split.2x1", title: "View Mode") {
-                            Picker("View Mode", selection: $layout) {
-                                ForEach(PageLayout.allCases) { l in Text(l.title).tag(l) }
+                        settingRow(icon: "rectangle.split.1x2", title: "Page Layout", value: layout.title) {
+                            Picker("Page Layout", selection: $layout) {
+                                ForEach(PageLayout.allCases) { l in Label(l.title, systemImage: l.icon).tag(l) }
                             }
                         }
                         if layout == .vertical {
-                            MenuRow(icon: "rectangle.split.1x2", title: "Snap to Pages", on: snapPages) {
-                                withAnimation(.easeOut(duration: 0.15)) { snapPages.toggle() }
+                            MenuRow(icon: "arrow.up.and.down.text.horizontal", title: "Snap to Pages", on: snapPages) {
+                                withAnimation(Motion.quick) { snapPages.toggle() }
                             }
                         }
                     }
-                    settingRow(icon: "applepencil", title: "Stylus", divider: false) {
+                    settingRow(icon: "applepencil", title: "Stylus", value: inputMode.title) {
                         Picker("Stylus", selection: $inputMode) {
                             ForEach(DrawingInput.allCases) { m in Text(m.title).tag(m) }
                         }
                     }
+                    MenuRow(icon: "slider.horizontal.3", title: "Customize Toolbar", chevron: true, divider: false) { onAction(.customizeToolbar) }
                 }
 
-                Button { onAction(.customizeToolbar) } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 19))
-                            .foregroundStyle(LinearGradient(colors: [Color(hex: "#5AC8FA"), Color(hex: "#F5B700")],
-                                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 26)
-                        Text("Customize Toolbar").font(.system(size: 17)).foregroundStyle(.white)
-                        Spacer()
+                MenuBlock {
+                    if isCanvas {
+                        MenuRow(icon: "trash", title: "Clear Canvas", destructive: true, divider: false) { onAction(.clearCanvas) }
+                    } else {
+                        MenuRow(icon: "trash", title: "Delete Page", destructive: true, divider: false) { onAction(.deletePage) }
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 54)
-                    .background(Capsule().fill(Color.white.opacity(0.1)))
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
                 .padding(.top, 6)
             }
             .padding(16)
         }
         .scrollIndicators(.hidden)
-        .frame(width: 370, height: 640)
+        .frame(width: 380, height: 640)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
     }
 
-    private func settingRow<P: View>(icon: String, title: String, divider: Bool = true,
+    /// A choice, with what's chosen now on the right.
+    private func settingRow<P: View>(icon: String, title: String, value: String,
                                      @ViewBuilder picker: () -> P) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: icon).font(.system(size: 19)).foregroundStyle(menuAccent).frame(width: 26)
-                Text(title).font(.system(size: 17)).foregroundStyle(.white)
-                Spacer()
+                Text(title).font(.system(size: 17)).foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
                 Menu {
                     picker()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 5) {
+                        Text(value).font(.system(size: 16)).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
                     }
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Color.secondary)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                     .contentShape(Rectangle())
                 }
             }
             .padding(.horizontal, 16)
-            .frame(height: 54)
-            if divider {
-                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5).padding(.leading, 56)
-            }
+            .frame(height: 52)
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5).padding(.leading, 56)
         }
+    }
+}
+
+/// A big button at the top of a menu: an icon over its name, filled with the theme's colour while it's on.
+struct MenuTile: View {
+    let title: String
+    let icon: String
+    var on = false
+    let action: () -> Void
+
+    init(_ title: String, _ icon: String, on: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.on = on
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(on ? Color.white : menuAccent)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(height: 24)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(on ? Color.white : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: 74)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(on ? menuAccent : Theme.tileFill))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(PressableStyle(scale: 0.93))
+        .animation(Motion.quick, value: on)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -426,7 +496,7 @@ struct CustomizeToolbarSheet: View {
                 }
                 .foregroundStyle(menuAccent)
                 Spacer()
-                Text("Customize Toolbar").font(.headline).foregroundStyle(.white)
+                Text("Customize Toolbar").font(.headline).foregroundStyle(Color.primary)
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "checkmark")
@@ -442,16 +512,16 @@ struct CustomizeToolbarSheet: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(["pencil.tip", "highlighter", "eraser", "lasso"], id: \.self) { s in
-                        Image(systemName: s).font(.system(size: 17)).foregroundStyle(.white.opacity(0.55))
+                        Image(systemName: s).font(.system(size: 17)).foregroundStyle(.secondary)
                             .frame(width: 38, height: 38)
                     }
                     ForEach(tools.toolbarItems) { item in
                         Button {
                             withAnimation(.snappy) { tools.toolbarItems.removeAll { $0 == item } }
                         } label: {
-                            Image(systemName: item.symbol).font(.system(size: 17)).foregroundStyle(.white)
+                            Image(systemName: item.symbol).font(.system(size: 17)).foregroundStyle(Color.primary)
                                 .frame(width: 38, height: 38)
-                                .background(Circle().fill(Color.white.opacity(0.1)))
+                                .background(Circle().fill(Color.primary.opacity(0.1)))
                                 .overlay(alignment: .topTrailing) {
                                     Image(systemName: "minus.circle.fill")
                                         .font(.system(size: 13))
@@ -467,11 +537,11 @@ struct CustomizeToolbarSheet: View {
                 .padding(.vertical, 8)
             }
             .scrollIndicators(.hidden)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .background(Capsule().fill(Color.primary.opacity(0.08)))
 
             Text("Tap a tool to add or remove it. Touch and hold to learn what it does.")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
             ScrollView {
@@ -483,7 +553,7 @@ struct CustomizeToolbarSheet: View {
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .darkPanel()
+        .themedPanel()
     }
 
     private func chip(_ item: ToolbarItemKind) -> some View {
@@ -498,11 +568,11 @@ struct CustomizeToolbarSheet: View {
                 Text(item.title).font(.system(size: 15, weight: .medium))
                 if on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
             }
-            .foregroundStyle(on ? Color.white : Color.white.opacity(0.85))
+            .foregroundStyle(on ? Color.white : Color.primary)
             .padding(.horizontal, 14)
             .frame(height: 38)
-            .background(Capsule().fill(on ? menuAccent.opacity(0.55) : Color.white.opacity(0.08)))
-            .overlay(Capsule().stroke(Color.white.opacity(on ? 0.0 : 0.12), lineWidth: 1))
+            .background(Capsule().fill(on ? menuAccent : Color.primary.opacity(0.08)))
+            .overlay(Capsule().stroke(Color.primary.opacity(on ? 0.0 : 0.12), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(PressableStyle(scale: 0.94))

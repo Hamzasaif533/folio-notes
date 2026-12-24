@@ -1,20 +1,12 @@
 import UIKit
 
-/// Tiles appear at once instead of fading in.
-final class InkTiledLayer: CATiledLayer {
-    override class func fadeDuration() -> CFTimeInterval { 0 }
-}
-
-/// A page's highlights, in a layer of their own between the page and the ink. The layer is
+/// A page's highlights, in a layer of their own between the page and the ink. The tiles are
 /// blended with multiply, so the highlight tints the paper while printed text and ink under
 /// it stay fully dark. It sits under the ink, so pen writing stays on top.
 final class HighlightTileView: UIView {
-    override class var layerClass: AnyClass { InkTiledLayer.self }
-
-    private let lock = NSLock()
-    private var strokes: [InkStroke] = []
+    let tiles = InkTileSheet(part: .highlights)
+    private var marks: [InkStroke] = []
     private var hiddenIDs: Set<UUID> = []
-    private var dark = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -22,67 +14,45 @@ final class HighlightTileView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = false
         isHidden = true
-        if let tiled = layer as? CATiledLayer {
-            tiled.levelsOfDetail = 8
-            tiled.levelsOfDetailBias = 4
-            tiled.tileSize = CGSize(width: 512, height: 512)
-        }
-        layer.compositingFilter = "multiplyBlendMode"
+        tiles.blend = "multiplyBlendMode"
+        layer.addSublayer(tiles.root)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func update(strokes all: [InkStroke], hidden h: Set<UUID>, dark d: Bool, multiply m: Bool) {
-        let marks = all.filter { $0.style.isHighlighter }
-        lock.lock()
-        strokes = marks
+    /// Returns false when no highlight was added, taken away or hidden, so nothing needs drawing again.
+    @discardableResult
+    func update(strokes all: [InkStroke], hidden h: Set<UUID>, dark: Bool, multiply: Bool) -> Bool {
+        let now = all.filter { $0.style.isHighlighter }
+        let changed = now.count != marks.count || h != hiddenIDs || zip(now, marks).contains { $0.id != $1.id }
+        marks = now
         hiddenIDs = h
-        let darkChanged = dark != d
-        dark = d
-        lock.unlock()
-        isHidden = marks.isEmpty
+        tiles.setContent(now, hidden: h, dark: dark)
+        isHidden = now.isEmpty
         // On dark paper multiply would hide the highlight, so it is drawn normally there.
-        let filter: String? = m ? "multiplyBlendMode" : nil
-        if (layer.compositingFilter as? String) != filter { layer.compositingFilter = filter }
-        if darkChanged { setNeedsDisplay() }
-    }
-
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        lock.lock()
-        let s = strokes, h = hiddenIDs, d = dark
-        lock.unlock()
-        InkRenderer.draw(s, in: ctx, rect: rect, hidden: h, dark: d, part: .highlights)
+        tiles.blend = multiply ? "multiplyBlendMode" : nil
+        return changed
     }
 }
 
 /// Folio's own writing surface. Its bounds are in page units and it is scaled on screen
-/// with a transform; the ink is drawn in tiles at the detail the zoom needs, so it stays
-/// sharp (and never disappears) however far you zoom in.
+/// with a transform; the ink is drawn in tiles at the detail the zoom needs (`InkTileSheet`),
+/// so it stays sharp and never disappears however you zoom.
 ///
 /// Handles the pens, both erasers, the lasso and moving / resizing / rotating a selection.
 final class InkCanvasView: UIView {
-    override class var layerClass: AnyClass { InkTiledLayer.self }
-
     private(set) var drawing = InkDrawing()
 
-    /// What the background tile renderer reads (tiles draw on other threads).
-    private let renderLock = NSLock()
-    private var renderStrokes: [InkStroke] = []
-    private var renderHidden: Set<UUID> = []
-    private var renderDark = false
-    private var renderPart = InkRenderer.Part.all
+    /// Draws the finished ink, off the main thread.
+    let tiles = InkTileSheet(part: .all)
 
     /// Where this page's highlights are drawn (under the ink); nil draws them with the ink.
     var highlights: HighlightTileView? {
         didSet {
-            renderLock.lock()
-            renderPart = highlights == nil ? .all : .pens
-            renderLock.unlock()
-            highlights?.bounds = bounds
+            tiles.part = highlights == nil ? .all : .pens
+            syncHighlights()
             publish()
-            super.setNeedsDisplay()
-            highlights?.setNeedsDisplay()
+            redraw()
         }
     }
 
@@ -92,28 +62,21 @@ final class InkCanvasView: UIView {
         h.bounds = bounds
         h.transform = transform
         h.center = center
+        h.tiles.setBounds(bounds)
     }
 
-    // Every redraw of the ink is a redraw of its highlights too.
-    override func setNeedsDisplay() {
-        super.setNeedsDisplay()
-        highlights?.setNeedsDisplay()
-    }
-
-    override func setNeedsDisplay(_ rect: CGRect) {
-        super.setNeedsDisplay(rect)
-        highlights?.setNeedsDisplay(rect)
+    /// Draws all the ink again (what's there stays until the new ink is ready).
+    private func redraw() {
+        tiles.invalidate()
+        highlights?.tiles.invalidate()
     }
 
     /// The page is shown dark (dark imported pages): black ink is shown light.
     var darkPaper = false {
         didSet {
             guard darkPaper != oldValue else { return }
-            renderLock.lock()
-            renderDark = darkPaper
-            renderLock.unlock()
             publish()
-            setNeedsDisplay()
+            redraw()
         }
     }
 
@@ -135,7 +98,7 @@ final class InkCanvasView: UIView {
         didSet {
             guard look != oldValue else { return }
             publish()
-            setNeedsDisplay()
+            redraw()
         }
     }
     /// The layer being written on is hidden or locked: nothing can be written or erased.
@@ -183,11 +146,8 @@ final class InkCanvasView: UIView {
         isOpaque = false
         backgroundColor = .clear
         isMultipleTouchEnabled = true
-        if let tiled = layer as? CATiledLayer {
-            tiled.levelsOfDetail = 8
-            tiled.levelsOfDetailBias = 4
-            tiled.tileSize = CGSize(width: 512, height: 512)
-        }
+        tiles.setBounds(bounds)
+        layer.addSublayer(tiles.root)
         overlay.isUserInteractionEnabled = false
         overlay.backgroundColor = .clear
         overlay.frame = bounds
@@ -218,18 +178,27 @@ final class InkCanvasView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        overlay.frame = bounds
+        placeOverlay()
+    }
+
+    /// The overlay shares the ink's coordinates, which on the canvas can start below zero.
+    private func placeOverlay() {
+        overlay.bounds = bounds
+        overlay.center = CGPoint(x: bounds.midX, y: bounds.midY)
         selectionContainer.bounds = bounds
-        selectionContainer.position = .zero
+        selectionContainer.position = bounds.origin
     }
 
     /// The page grew (Add Space) or the endless canvas got bigger.
-    func setSize(_ size: CGSize) {
-        guard size != bounds.size else { return }
-        bounds = CGRect(origin: .zero, size: size)
-        highlights?.bounds = bounds
+    func setSize(_ size: CGSize) { setArea(CGRect(origin: .zero, size: size)) }
+
+    /// The part of the endless canvas that can be written on (it grows as you move around).
+    func setArea(_ area: CGRect) {
+        guard area != bounds else { return }
+        bounds = area
+        tiles.setBounds(bounds)
+        syncHighlights()
         setNeedsLayout()
-        setNeedsDisplay()
     }
 
     // MARK: Drawing
@@ -245,7 +214,7 @@ final class InkCanvasView: UIView {
         }
         publish()
         // Undo and redo usually add or take away a few strokes: redraw only where they are.
-        if let r = Self.changedArea(old.strokes, d.strokes) { invalidate(r) } else { setNeedsDisplay() }
+        if let r = Self.changedArea(old.strokes, d.strokes) { invalidate(r) } else { redraw() }
     }
 
     /// Where two drawings differ, or nil when it's simpler to redraw everything.
@@ -261,29 +230,52 @@ final class InkCanvasView: UIView {
         return n == 0 || n > 60 ? nil : r
     }
 
+    /// Whether the last change touched any highlights.
+    private var highlightsChanged = false
+
     private func publish() {
         let shown = look.strokes(drawing.strokes)
-        renderLock.lock()
-        renderStrokes = shown
-        renderHidden = selection?.ids ?? []
-        renderLock.unlock()
-        highlights?.update(strokes: shown, hidden: selection?.ids ?? [], dark: darkPaper, multiply: multipliesHighlights)
+        let hidden = selection?.ids ?? []
+        tiles.setContent(shown, hidden: hidden, dark: darkPaper)
+        highlightsChanged = highlights?.update(strokes: shown, hidden: hidden, dark: darkPaper,
+                                               multiply: multipliesHighlights) ?? false
     }
 
     private func invalidate(_ r: CGRect) {
         guard !r.isNull, !r.isEmpty else { return }
-        setNeedsDisplay(r.insetBy(dx: -2, dy: -2))
+        let area = r.insetBy(dx: -2, dy: -2)
+        tiles.invalidate(area)
+        if highlightsChanged { highlights?.tiles.invalidate(area) }
     }
 
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        renderLock.lock()
-        let strokes = renderStrokes
-        let hidden = renderHidden
-        let dark = renderDark
-        let part = renderPart
-        renderLock.unlock()
-        InkRenderer.draw(strokes, in: ctx, rect: rect, hidden: hidden, dark: dark, part: part)
+    /// Calls `done` in the same frame that the ink in `r` appears as it is now.
+    private func whenDrawn(_ r: CGRect, _ done: @escaping () -> Void) {
+        let area = r.insetBy(dx: -2, dy: -2)
+        guard highlightsChanged, let marks = highlights?.tiles else { tiles.whenDrawn(area, done); return }
+        var left = 2
+        let one = { left -= 1; if left == 0 { done() } }
+        tiles.whenDrawn(area, one)
+        marks.whenDrawn(area, one)
+    }
+
+    /// Call when the page is scrolled, zoomed or moved: draws the ink that's now on screen.
+    func viewportChanged() {
+        guard let w = window, bounds.width > 0, bounds.height > 0 else { return }
+        var clip = w.bounds
+        var v = superview
+        while let cur = v, cur !== w {
+            if cur.clipsToBounds { clip = clip.intersection(cur.convert(cur.bounds, to: w)) }
+            v = cur.superview
+        }
+        let area = clip.isNull ? CGRect.null : convert(clip, from: w)
+        let scale = displayScale * screenScale
+        tiles.look(at: area, scale: scale)
+        highlights?.tiles.look(at: area, scale: scale)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        viewportChanged()
     }
 
     /// Screen points per page unit right now.
@@ -300,6 +292,7 @@ final class InkCanvasView: UIView {
 
     /// Call after the zoom changes, so handles keep their on-screen size.
     func zoomChanged() {
+        viewportChanged()
         guard selection != nil, mode == .idle else { return }
         ds = displayScale
         updateChrome()
@@ -632,7 +625,8 @@ final class InkCanvasView: UIView {
         drawing.strokes.append(stroke)
         publish()
         invalidate(stroke.bounds)
-        // Keep showing the stroke until its tiles have redrawn, so it never blinks.
+        // Keep showing the stroke until its tiles have redrawn, so it never blinks. It goes in the
+        // same frame, so a see-through stroke never looks darker for a moment.
         let glow = CAShapeLayer()
         glow.actions = liveLayer.actions
         configure(glow, pen: pen)
@@ -640,9 +634,7 @@ final class InkCanvasView: UIView {
                                              : InkRenderer.shape(of: stroke)
         overlay.layer.insertSublayer(glow, below: liveLayer)
         liveLayer.path = nil
-        // A highlight over the same colour looks darker while both show, so it goes sooner.
-        let keep = pen.style.isHighlighter ? 0.18 : 0.45
-        DispatchQueue.main.asyncAfter(deadline: .now() + keep) { glow.removeFromSuperlayer() }
+        whenDrawn(stroke.bounds) { glow.removeFromSuperlayer() }
         onCommit?(self, before, drawing)
         onStroke?(self, stroke)
     }
@@ -1145,15 +1137,16 @@ final class InkCanvasView: UIView {
 
     func clearSelection() {
         guard let sel = selection else { return }
+        let area = sel.rect.applying(manipT)
         selection = nil
         publish()
-        invalidate(sel.rect.applying(manipT))
+        invalidate(area)
         manipT = .identity
         chromeLayer.path = nil
         handleLayer.path = nil
-        // Give the tiles a moment to draw the strokes before the picture goes.
+        // The picture goes when the tiles have drawn the strokes.
         let snapshot = selectionSnapshot
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        whenDrawn(area) { [weak self] in
             guard let self, self.selection == nil else { return }
             snapshot.contents = nil
             self.selectionContainer.setAffineTransform(.identity)

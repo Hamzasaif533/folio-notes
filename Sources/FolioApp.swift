@@ -34,7 +34,7 @@ struct FolioApp: App {
                         AutoBackup.runIfDue(store: store)
                     }
                     // Make sure the last ink saves have reached their files before iOS may close the app.
-                    if phase == .background { store.flushInk() }
+                    if phase == .background { store.flushInk(); StudyLog.shared.flush() }
                 }
         }
     }

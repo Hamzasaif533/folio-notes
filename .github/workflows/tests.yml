@@ -1,0 +1,31 @@
+name: Tests
+
+# Checks on a simulated iPad. Runs on work branches and when started by hand, never with the IPA build.
+on:
+  push:
+    branches: ['work/**']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Test
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          print([x['udid'] for k, v in sorted(d.items()) if 'iOS' in k for x in v if 'iPad' in x['name']][-1])")
+          set -o pipefail
+          xcodebuild -project Folio.xcodeproj -scheme FolioTests -destination "id=$DEVICE" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO test > xcodebuild.log 2>&1
+          code=$?
+          exit $code
+      - name: Results
+        if: always()
+        run: |
+          grep -E "error:|warning: (var|unused|unre)|Test Case.*(passed|failed)|Executed|TEST (SUCCEEDED|FAILED)|crashed" xcodebuild.log | sort -u | head -n 150

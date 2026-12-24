@@ -10,7 +10,7 @@ struct PenTypePicker: View {
                 VStack(spacing: 16) {
                     Text(tools.pen.kind.title)
                         .font(.system(size: 21, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.primary)
                         .contentTransition(.opacity)
                         .padding(.top, 4)
 
@@ -43,25 +43,25 @@ struct PenTypePicker: View {
                         }
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: "#1C1C1E")))
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.tileFill))
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Settings")
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                         NavigationLink {
                             PenSettingsView(embedded: true).environmentObject(tools)
                         } label: {
                             HStack {
-                                Text("Pen Settings").foregroundStyle(.white)
+                                Text("Pen Settings").foregroundStyle(Color.primary)
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.4))
+                                    .foregroundStyle(.tertiary)
                             }
                             .padding(.horizontal, 16)
                             .frame(height: 50)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: "#1C1C1E")))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tileFill))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -70,13 +70,13 @@ struct PenTypePicker: View {
                 .padding(16)
             }
             .toolbar(.hidden, for: .navigationBar)
-            .background(Color(hex: "#2C2C2E"))
+            .background(Color(uiColor: Theme.panelColor))
         }
         .tint(Theme.action)
         .animation(.snappy(duration: 0.2), value: tools.pen.kind)
         .frame(width: 360, height: 640)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
     }
 
     private func tile(_ kind: InkKind) -> some View {
@@ -90,14 +90,14 @@ struct PenTypePicker: View {
                     .offset(y: on ? -3 : 0)
                 Text(kind.title)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 92)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(on ? Theme.action.opacity(0.25) : Color(hex: "#1C1C1E")))
+                .fill(on ? Theme.action.opacity(0.25) : Theme.tileFill))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(on ? Theme.action : Color.clear, lineWidth: 2))
             .contentShape(Rectangle())
@@ -119,11 +119,11 @@ struct PenTypePicker: View {
                 Text(title.uppercased())
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(0.6)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Text("\(Int((value.wrappedValue * 100).rounded()))%")
                     .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .contentTransition(.numericText())
             }
             Slider(value: value, in: 0...1)
@@ -147,9 +147,9 @@ struct SizeSlotPicker: View {
                 Spacer()
                 Text(value < 10 ? String(format: "%.1f", Double(value)) : "\(Int(value.rounded()))")
                     .font(.subheadline.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.primary)
 
             // A sample of the line at this size (capped so huge sizes still fit).
             ZStack {
@@ -171,12 +171,12 @@ struct SizeSlotPicker: View {
                     .buttonStyle(PressableStyle())
             }
             .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(.white.opacity(0.8))
+            .foregroundStyle(Color.primary.opacity(0.8))
         }
         .padding(16)
         .frame(width: 300)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
     }
 
     private func nudge(_ dir: CGFloat) {
@@ -213,9 +213,9 @@ struct ColorSlotPicker: View {
                         Circle()
                             .fill(Color(hex: c))
                             .frame(width: 30, height: 30)
-                            .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+                            .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 0.5))
                             .padding(2)
-                            .overlay(Circle().stroke(on ? Color.white : Color.clear, lineWidth: 2))
+                            .overlay(Circle().stroke(on ? Color.primary : Color.clear, lineWidth: 2))
                             .contentShape(Circle())
                     }
                     .buttonStyle(PressableStyle())
@@ -228,18 +228,18 @@ struct ColorSlotPicker: View {
                     set: { hex = UIColor($0).hexString }), supportsOpacity: false) {
                     Text("Custom").font(.subheadline.weight(.medium))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.primary)
                 .padding(.horizontal, 12)
                 .frame(height: 40)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
 
                 if let onDelete {
                     Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.40))
+                            .foregroundStyle(Theme.danger)
                             .frame(width: 44, height: 40)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
                     }
                     .buttonStyle(PressableStyle())
                     .accessibilityLabel("Delete Colour")
@@ -249,7 +249,7 @@ struct ColorSlotPicker: View {
         .padding(14)
         .frame(width: 290)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
     }
 }
 
@@ -284,13 +284,13 @@ struct TipShapePreview: View {
                     Text(levels[i].0.uppercased())
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(0.5)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
             }
         }
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
         .animation(.snappy(duration: 0.15), value: feel)
     }
 }

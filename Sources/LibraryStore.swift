@@ -26,6 +26,7 @@ final class LibraryStore: ObservableObject {
 
     /// After restoring a backup: read the library again from disk.
     func reloadFromDisk() {
+        StudyLog.shared.reload()
         folders = []
         notebooks = []
         load()

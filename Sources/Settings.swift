@@ -116,6 +116,7 @@ enum AutoBackup {
         guard let dest = folder else { done("Pick a backup folder first."); return }
         running = true
         store.flushInk()
+        StudyLog.shared.flush()
         let source = store.root
         DispatchQueue.global(qos: .utility).async {
             let error = copyLibrary(from: source, into: dest)
@@ -161,6 +162,7 @@ enum AutoBackup {
     @MainActor
     static func restore(from backup: URL, store: LibraryStore, done: @escaping (String?) -> Void) {
         store.flushInk()
+        StudyLog.shared.flush()
         let root = store.root
         DispatchQueue.global(qos: .userInitiated).async {
             let ok = backup.startAccessingSecurityScopedResource()
@@ -188,6 +190,11 @@ enum AutoBackup {
                         // Put the library back as it was.
                         try? fm.moveItem(at: before, to: root)
                         throw error
+                    }
+                    // A backup from before the Study page has no study history: keep the one here.
+                    let study = root.appendingPathComponent(StudyLog.fileName)
+                    if !fm.fileExists(atPath: study.path) {
+                        try? fm.copyItem(at: before.appendingPathComponent(StudyLog.fileName), to: study)
                     }
                 } catch {
                     failure = error.localizedDescription
@@ -312,7 +319,7 @@ struct LibrarySettingsView: View {
                     restoreURL = nil
                 }
             } message: {
-                Text("Your library as it is now is kept in the app's Caches until the next restore.")
+                Text("Your library as it is now is kept inside the app until the next restore.")
             }
             .alert("Backup", isPresented: Binding(get: { backupMessage != nil }, set: { if !$0 { backupMessage = nil } })) {
                 Button("OK", role: .cancel) {}

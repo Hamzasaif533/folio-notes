@@ -64,6 +64,15 @@ enum Theme {
     static var sidebarPanel: Color { Color(uiColor: p.sidebar) }
     static var tileFill: Color { Color(uiColor: p.tile) }
     static var shelfBackground: Color { libraryBackground }
+    /// Behind menus and panels; `tileFill` is what sits on it.
+    static var panelColor: UIColor { p.sidebar }
+    /// Delete buttons.
+    static let danger = Color(uiColor: dynamic(light: "#D3302F", dark: "#FF6B66"))
+    /// Whether the app is showing dark right now, whatever the paper's colour.
+    static var isDark: Bool {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        return (windows.first(where: \.isKeyWindow) ?? windows.first)?.traitCollection.userInterfaceStyle == .dark
+    }
     static var deskBackground: UIColor { p.desk }
     /// A soft wash of the theme colour behind the library.
     static var backdrop: some View {

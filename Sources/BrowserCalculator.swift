@@ -21,12 +21,12 @@ struct CalculatorPanel: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(expr.isEmpty ? " " : expr)
                     .font(.system(size: 17, weight: .regular).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.head)
                 Text(resultText)
                     .font(.system(size: 40, weight: .light).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
                     .contentTransition(.numericText())
@@ -47,7 +47,7 @@ struct CalculatorPanel: View {
         .padding(16)
         .frame(width: 300)
         .presentationCompactAdaptation(.popover)
-        .darkPanel()
+        .themedPanel()
     }
 
     private var resultText: String {
@@ -62,11 +62,11 @@ struct CalculatorPanel: View {
         return Button { press(key) } label: {
             Text(key)
                 .font(.system(size: 22, weight: isOp ? .semibold : .regular))
-                .foregroundStyle(.white)
+                .foregroundStyle(isOp ? Color.white : Color.primary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isOp ? Theme.action : (isFn ? Color.white.opacity(0.2) : Color.white.opacity(0.09))))
+                    .fill(isOp ? Theme.action : (isFn ? Color.primary.opacity(0.16) : Theme.tileFill)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle(scale: 0.93))
@@ -229,9 +229,9 @@ struct FloatingBrowser: View {
                 }
             }
             .frame(width: size.width, height: size.height)
-            .background(Color(hex: "#1C1C1E"))
+            .background(Theme.tileFill)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
             .overlay(alignment: .bottomTrailing) { resizeGrip(bounds: bounds, origin: o) }
             .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
             .offset(x: o.x, y: o.y)
@@ -262,10 +262,10 @@ struct FloatingBrowser: View {
                 .submitLabel(.go)
                 .onSubmit { web.load(address); addressFocused = false }
                 .font(.system(size: 14))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.primary)
                 .padding(.horizontal, 10)
                 .frame(height: 32)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.08)))
                 .onChange(of: addressFocused) { _, f in
                     if f { address = web.url?.absoluteString ?? address }
                 }
@@ -275,7 +275,7 @@ struct FloatingBrowser: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 46)
-        .background(Color(hex: "#2C2C2E"))
+        .background(Color(uiColor: Theme.panelColor))
         .contentShape(Rectangle())
     }
 
@@ -284,7 +284,7 @@ struct FloatingBrowser: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white.opacity(enabled ? 0.9 : 0.3))
+                .foregroundStyle(Color.primary.opacity(enabled ? 0.9 : 0.3))
                 .frame(width: 32, height: 32)
                 .contentShape(Rectangle())
         }

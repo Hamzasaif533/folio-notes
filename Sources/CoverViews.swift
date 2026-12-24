@@ -344,7 +344,8 @@ struct FolderCard: View {
 
 struct NotebookTile: View {
     let notebook: Notebook
-    var zoomNS: Namespace.ID? = nil
+    /// The library's own tile, which the notebook opens out of (not a copy being dragged).
+    var opensFromHere = false
     /// Shown instead of the date (e.g. where a search found the word).
     var note: String? = nil
     /// Show the note in orange (a review that's due).
@@ -359,7 +360,7 @@ struct NotebookTile: View {
                 .padding(14)
                 .drawingGroup()
                 .padding(-14)
-                .zoomSource(id: notebook.id, in: zoomNS)
+                .background { if opensFromHere { CoverAnchor(id: notebook.id) } }
                 .overlay(alignment: .bottomTrailing) {
                     if notebook.isCanvas {
                         Image(systemName: "infinity")

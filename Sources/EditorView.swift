@@ -15,6 +15,8 @@ final class EditorController: ObservableObject {
     /// Kept outside the controller's own @Published values: it changes every frame
     /// of a pinch, and redrawing the whole editor that often made zooming stutter.
     let zoom = ZoomReadout()
+    /// What the canvas's minimap shows (outside the @Published values for the same reason).
+    let map = CanvasMap()
     @Published var zoomBoxOpen = false
     /// Where Apple Pencil Pro was squeezed (opens the quick menu there).
     @Published var squeezePoint: CGPoint?
@@ -109,6 +111,7 @@ struct SurfaceHost: UIViewControllerRepresentable {
                 withAnimation(.easeOut(duration: 0.15)) { ctrl.squeezePoint = nil }
             }
         }
+        (vc as? CanvasViewController)?.map = ctrl.map
         (vc as? PagesViewController)?.onEndCard = { a in
             DispatchQueue.main.async { ctrl.endCard.send(a) }
         }
@@ -200,7 +203,7 @@ struct EditorView: View {
     @Environment(\.dismiss) private var dismiss
     let notebook: Notebook
     var onSwitch: (Notebook) -> Void = { _ in }
-    /// Set inside split screen: the back arrow closes just this side.
+    /// What the back arrow does (inside split screen it closes just this side).
     var onClose: (() -> Void)? = nil
     /// Opens another notebook next to this one (nil while already split).
     var onSplit: ((Notebook) -> Void)? = nil
@@ -217,6 +220,7 @@ struct EditorView: View {
     @State private var screenshotMode = false
     @State private var showLayers = false
     @AppStorage("folio.lassoHints") private var lassoHints = 0
+    @AppStorage("folio.minimap") private var minimapOpen = true
     @AppStorage("folio.snapPages") private var snapPagesOn = false
     @State private var screenshot: ScreenshotImage?
     @State private var focusMode = false
@@ -364,6 +368,13 @@ struct EditorView: View {
                         .environmentObject(tools)
                         .transition(.opacity)
                         .zIndex(10)
+                }
+
+                // Wandered off on the canvas: one tap brings you back (in focus mode too).
+                if isCanvas {
+                    BackToNotesButton(map: controller.map) { controller.board?.showNotes() }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, audioBarShown && !focusMode ? 78 : 18)
                 }
 
                 if showAddSpace, let pages = controller.pages {
@@ -660,16 +671,23 @@ struct EditorView: View {
                 .padding(.leading, 14)
                 .padding(.bottom, 14)
 
-            // The Pomodoro countdown, while one is running or paused.
-            if showsToolBars {
-                PomodoroBadge(timer: Pomodoro.shared, onTap: { showPomodoroFromPill = true }, onFinish: { p in
-                    showToast(p == .focus ? "Focus session done. Take a break" : "Break's over. Time to focus")
-                })
-                .popover(isPresented: $showPomodoroFromPill) { PomodoroPanel(timer: Pomodoro.shared) }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(.trailing, 14)
-                .padding(.bottom, (toolsDock == .bottom || colorsDock == .bottom) ? 76 : 14)
+            // The Pomodoro countdown, while one is running or paused, and the canvas's minimap.
+            VStack(alignment: .trailing, spacing: 10) {
+                if showsToolBars {
+                    PomodoroBadge(timer: Pomodoro.shared, onTap: { showPomodoroFromPill = true }, onFinish: { p in
+                        showToast(p == .focus ? "Focus session done. Take a break" : "Break's over. Time to focus")
+                    })
+                    .popover(isPresented: $showPomodoroFromPill) { PomodoroPanel(timer: Pomodoro.shared) }
+                }
+                if isCanvas {
+                    MinimapView(map: controller.map, paper: currentNotebook.paper, open: $minimapOpen,
+                                onGo: { p, animated in controller.board?.go(to: p, animated: animated) },
+                                onShowAll: { controller.board?.showNotes() })
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(.trailing, 14)
+            .padding(.bottom, 14)
             // Split screen flashes both sides from its own view.
             if !inSplit { PomodoroEdgeFlash(timer: Pomodoro.shared) }
 
@@ -888,6 +906,7 @@ struct EditorView: View {
                                 onMessage: { showToast($0) },
                                 onClose: { showRecordings = false })
                     .presentationCompactAdaptation(.popover)
+                    .themedPanel()
             }
             barButton("plus", label: "Add") { showAdd = true }
                 .popover(isPresented: $showAdd, arrowEdge: .top) {
@@ -900,6 +919,7 @@ struct EditorView: View {
             barButton("ellipsis.circle", label: "More") { showMore = true }
                 .popover(isPresented: $showMore, arrowEdge: .top) {
                     MoreMenu(isCanvas: isCanvas,
+                             title: currentNotebook.title,
                              pageLabel: "\(controller.pageIndex + 1) of \(controller.pageCount)",
                              bookmarked: currentPageId.map(currentNotebook.isBookmarked) ?? false,
                              inOutline: currentPageId.flatMap(currentNotebook.outlineTitle) != nil,
@@ -909,8 +929,6 @@ struct EditorView: View {
                              layersDetail: currentNotebook.layers == nil ? nil : currentNotebook.currentLayer.name,
                              layout: $pageLayout,
                              inputMode: $tools.inputMode,
-                             toolsDock: Binding(get: { toolsDock }, set: { d in withAnimation(.spring) { dockRaw = d.rawValue; toolsPlaceRaw = "" } }),
-                             colorsDock: Binding(get: { colorsDock }, set: { d in withAnimation(.spring) { colorDockRaw = d.rawValue; colorsPlaceRaw = "" } }),
                              onAction: perform)
                 }
         }
@@ -991,7 +1009,7 @@ struct EditorView: View {
                             .padding(14)
                             .frame(width: 340, height: 360)
                             .presentationCompactAdaptation(.popover)
-                            .darkPanel()
+                            .themedPanel()
                     }
             case .stickers:
                 extraAction(item, on: false) { showStickerPopover = true }
@@ -1000,7 +1018,7 @@ struct EditorView: View {
                             .padding(14)
                             .frame(width: 340, height: 380)
                             .presentationCompactAdaptation(.popover)
-                            .darkPanel()
+                            .themedPanel()
                     }
             case .timer:
                 Button { if !barJustMoved { showPomodoro = true } } label: { PomodoroToolIcon(timer: Pomodoro.shared) }
@@ -1369,6 +1387,11 @@ struct EditorView: View {
                 pillDivider
             }
             Menu {
+                if isCanvas {
+                    Button { controller.board?.showNotes() } label: {
+                        Label("Show All Notes", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                }
                 Button { controller.surface?.resetZoom() } label: {
                     Label(isCanvas ? "Zoom to 100%" : "Zoom to Fit Page", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                 }

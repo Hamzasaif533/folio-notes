@@ -189,9 +189,7 @@ final class PageView: UIView {
         ink.setSize(unitSize)
         ink.transform = CGAffineTransform(scaleX: z, y: z)
         ink.center = CGPoint(x: size.width / 2, y: size.height / 2)
-        marks.bounds = ink.bounds
-        marks.transform = ink.transform
-        marks.center = ink.center
+        ink.syncHighlights()
         ink.zoomChanged()
         let o = extent.originalRect
         backgroundView.frame = CGRect(x: o.minX * z, y: o.minY * z, width: o.width * z, height: o.height * z)
@@ -807,6 +805,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
                 if lazyPages && placed && !pv.frame.intersects(keep) { unloadPage(pv) }
             }
         }
+        inkViewportChanged()
     }
 
     private func updateInsets() {
@@ -844,9 +843,18 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { contentView }
 
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { false }
+
+    /// Tells the pages near the screen what part of them can be seen, so their ink is drawn for it.
+    private func inkViewportChanged() {
+        guard !isBaking else { return }
+        for pv in pageViews where pv.isLoaded { pv.ink.viewportChanged() }
+    }
+
     func scrollViewDidZoom(_ sv: UIScrollView) {
         guard sv === scrollView else { return }
         updateInsets()
+        inkViewportChanged()
         reportZoom()
         positionSelectionMenu()
     }
@@ -1654,7 +1662,7 @@ final class ZoomBox: NSObject {
         region = CGRect(x: 60, y: 120, width: 340, height: 100)
         super.init()
 
-        panel.backgroundColor = UIColor(hex: "#2C2C2E").withAlphaComponent(0.96)
+        panel.backgroundColor = Theme.panelColor
         panel.layer.cornerRadius = 22
         panel.layer.cornerCurve = .continuous
         panel.layer.shadowColor = UIColor.black.cgColor
@@ -1680,8 +1688,8 @@ final class ZoomBox: NSObject {
         for (i, b) in buttons.enumerated() {
             let button = UIButton(type: .system)
             button.setImage(UIImage(systemName: b.0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
-            button.tintColor = .white
-            button.backgroundColor = UIColor.white.withAlphaComponent(0.1)
+            button.tintColor = .label
+            button.backgroundColor = UIColor.label.withAlphaComponent(0.09)
             button.layer.cornerRadius = 22
             button.tag = 100 + i
             button.addTarget(self, action: b.1, for: .touchUpInside)

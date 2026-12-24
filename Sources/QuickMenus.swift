@@ -21,7 +21,7 @@ struct SqueezeMenu: View {
     private let toolAngles: [Double] = [135, 170, 205, 240, 275]
     private let colorAngles: [Double] = [150, 173, 196]
     private let sizeAngles: [Double] = [226, 249, 272]
-    private static let band = Color(hex: "#232325").opacity(0.94)
+    private static var band: Color { Color(uiColor: Theme.panelColor).opacity(0.97) }
 
     private var c: CGPoint {
         CGPoint(x: min(max(center.x, 175), area.width - 70),
@@ -69,7 +69,7 @@ struct SqueezeMenu: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.secondary)
                     .frame(width: 26, height: 26)
                     .background(Circle().fill(Self.band))
             }
@@ -79,7 +79,6 @@ struct SqueezeMenu: View {
             .accessibilityLabel("Close Menu")
         }
         .frame(width: area.width, height: area.height, alignment: .topLeading)
-        .environment(\.colorScheme, .dark)
         .onAppear {
             // A quick, smooth reveal: no overshoot or wobble.
             withAnimation(.easeOut(duration: 0.2)) { shown = true }
@@ -112,7 +111,7 @@ struct SqueezeMenu: View {
         } label: {
             Image(systemName: item.symbol)
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.primary)
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(selected ? Theme.action.opacity(0.55) : Color.clear))
                 .contentShape(Circle())
@@ -138,9 +137,9 @@ struct SqueezeMenu: View {
             Circle()
                 .fill(Color(hex: hex))
                 .frame(width: selected ? 22 : 26, height: selected ? 22 : 26)
-                .overlay(Circle().stroke(.white.opacity(0.3), lineWidth: 0.5))
+                .overlay(Circle().stroke(Color.primary.opacity(0.3), lineWidth: 0.5))
                 .padding(3)
-                .overlay(Circle().stroke(.white, lineWidth: selected ? 2.5 : 0))
+                .overlay(Circle().stroke(Color.primary, lineWidth: selected ? 2.5 : 0))
                 .frame(width: 38, height: 38)
                 .contentShape(Circle())
         }
@@ -166,7 +165,7 @@ struct SqueezeMenu: View {
             }
         } label: {
             Capsule()
-                .fill(.white)
+                .fill(Color.primary)
                 .frame(width: 18, height: [2, 3.5, 6][i])
                 .frame(width: 38, height: 38)
                 .background(Circle().fill(selected ? Theme.action.opacity(0.55) : Color.clear))
@@ -180,7 +179,7 @@ struct SqueezeMenu: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white.opacity(enabled ? 1 : 0.35))
+                .foregroundStyle(Color.primary.opacity(enabled ? 1 : 0.35))
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(Self.band))
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
@@ -222,7 +221,7 @@ struct PopIn: ViewModifier {
     }
 }
 
-/// Dark panel on the left with page thumbnails (like Noteshelf's page sidebar):
+/// The panel on the left with page thumbnails (like Noteshelf's page sidebar):
 /// search, Bookmarks / Outline / Photos filters and a bookmark ribbon on each page.
 /// What you can do to one page from the pages panel.
 enum PageAction { case copy, paste, duplicate, bookmark, addBefore, addAfter, delete }
@@ -299,28 +298,28 @@ struct PageSidebar: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                 Text(selecting ? "\(picked.count) of \(count) selected" : "\(count)")
                     .font(.footnote.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
             }
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search", text: $query)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .autocorrectionDisabled()
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.5))
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(Capsule().fill(Color.white.opacity(0.1)))
+            .background(Capsule().fill(Color.primary.opacity(0.1)))
             // All four fit, so there's nothing to scroll (scrolling them used to close the panel).
             HStack(spacing: 6) {
                 ForEach(Filter.allCases, id: \.self) { f in
@@ -333,8 +332,8 @@ struct PageSidebar: View {
                             .padding(.horizontal, 8)
                             .frame(height: 30)
                             .frame(maxWidth: f == .bookmarks ? .infinity : nil)
-                            .background(Capsule().fill(filter == f ? Theme.action.opacity(0.7) : Color.clear))
-                            .overlay(Capsule().stroke(Color.white.opacity(filter == f ? 0 : 0.18), lineWidth: 1))
+                            .background(Capsule().fill(filter == f ? Theme.action : Color.clear))
+                            .overlay(Capsule().stroke(Color.primary.opacity(filter == f ? 0 : 0.18), lineWidth: 1))
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -346,7 +345,7 @@ struct PageSidebar: View {
                     if shown.isEmpty {
                         Text(filter == .all ? "No pages match" : "No \(filter.rawValue.lowercased()) yet")
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
                     }
@@ -365,7 +364,7 @@ struct PageSidebar: View {
                     if canReorder {
                         Text("Touch and hold a page, then drag it to move it.")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.35))
+                            .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                     }
@@ -378,8 +377,7 @@ struct PageSidebar: View {
         .padding(18)
         .frame(width: 320)
         .frame(maxHeight: .infinity)
-        .background(Color(hex: "#111113").ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
+        .background(Theme.sidebarPanel.ignoresSafeArea())
         .animation(.snappy(duration: 0.22), value: selecting)
         .confirmationDialog("Delete \(picked.count) page\(picked.count == 1 ? "" : "s")?",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -476,7 +474,7 @@ struct PageSidebar: View {
         }
     }
 
-    /// Selection colour, bright on the dark sidebar whatever the theme.
+    /// Selection colour, bright whatever the theme.
     private static let pickTint = Color(hex: "#0A84FF")
 
     private func togglePick(_ i: Int) {
@@ -525,16 +523,16 @@ struct PageSidebar: View {
                 }
                 .popover(isPresented: $showMoveTo) { movePicker }
                 Button { onExportPages(pickedSorted) } label: { barButton("square.and.arrow.up", "Export") }
-                Button { confirmDelete = true } label: { barButton("trash", "Delete", tint: Color(hex: "#FF6B66")) }
+                Button { confirmDelete = true } label: { barButton("trash", "Delete", tint: Theme.danger) }
             }
             .disabled(none)
             .opacity(none ? 0.4 : 1)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.08)))
     }
 
-    private func barButton(_ symbol: String, _ label: String, tint: Color = .white) -> some View {
+    private func barButton(_ symbol: String, _ label: String, tint: Color = .primary) -> some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
             Text(label).font(.caption2.weight(.semibold))
@@ -542,7 +540,7 @@ struct PageSidebar: View {
         .foregroundStyle(tint)
         .frame(maxWidth: .infinity)
         .frame(height: 48)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
         .contentShape(Rectangle())
     }
 
@@ -675,7 +673,7 @@ private struct PageThumb<MenuContent: View>: View {
                 }
                 .accessibilityLabel("Page \(index + 1) options")
             }
-            .foregroundStyle(selected ? Theme.action : .white.opacity(0.75))
+            .foregroundStyle(selected ? Theme.action : Color.primary.opacity(0.75))
         }
         .contentShape(Rectangle())
         .animation(.easeOut(duration: 0.18), value: selected)
@@ -688,11 +686,11 @@ private struct PageThumb<MenuContent: View>: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(on ? Self.pickTint.opacity(0.28) : Color.clear)
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(on ? Self.pickTint : Color.white.opacity(0.35), lineWidth: on ? 4 : 1)
+                .strokeBorder(on ? Self.pickTint : Color.gray.opacity(0.7), lineWidth: on ? 4 : 1.5)
             Image(systemName: on ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 28, weight: .semibold))
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, on ? Self.pickTint : Color.black.opacity(0.4))
+                .foregroundStyle(Color.white, on ? Self.pickTint : Color.black.opacity(0.4))
                 .background(Circle().fill(on ? Color.white : Color.black.opacity(0.3)).padding(3))
                 .padding(6)
         }
@@ -717,11 +715,11 @@ struct AllNotesPanel: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel("Back")
                 Spacer()
-                Text("All Notes").font(.system(size: 22, weight: .regular, design: .serif)).foregroundStyle(.white)
+                Text("All Notes").font(.system(size: 22, weight: .regular, design: .serif)).foregroundStyle(Color.primary)
                 Spacer()
                 Color.clear.frame(width: 20, height: 1)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.primary)
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(store.sorted(store.activeNotebooks, by: .modified)) { nb in
@@ -732,14 +730,14 @@ struct AllNotesPanel: View {
                                 NotebookCoverView(cover: nb.cover)
                                     .frame(width: 38, height: 50)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(nb.title).font(.system(size: 16, weight: .medium)).foregroundStyle(.white).lineLimit(2)
-                                    Text(NotebookTile.dateText(nb.modifiedAt)).font(.caption).foregroundStyle(.white.opacity(0.5))
+                                    Text(nb.title).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.primary).lineLimit(2)
+                                    Text(NotebookTile.dateText(nb.modifiedAt)).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                             }
                             .padding(8)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(nb.id == current ? Color.white.opacity(0.12) : Color.clear))
+                                .fill(nb.id == current ? Color.primary.opacity(0.12) : Color.clear))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -751,8 +749,7 @@ struct AllNotesPanel: View {
         .padding(18)
         .frame(width: 300)
         .frame(maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
+        .background(Theme.libraryBackground.ignoresSafeArea())
     }
 }
 /// Dragging a page in the sidebar: the other pages slide out of the way as you go,
