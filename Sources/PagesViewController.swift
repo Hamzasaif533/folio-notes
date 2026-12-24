@@ -7,19 +7,55 @@ import Combine
 /// With "Load Only Nearby Pages" on, a page far from the screen lets go of its ink,
 /// objects and imported page, and loads them again when it comes back near.
 final class PageView: UIView {
+    /// Everything that draws a page. It's only put together when the page first comes near the
+    /// screen, so a long notebook opens without making thousands of layers nobody sees.
+    @MainActor
+    private final class Parts {
+        let ink = InkCanvasView(size: TemplateRenderer.pageSize)
+        /// The highlights, under the ink and blended so the text under them stays dark.
+        let marks = HighlightTileView()
+        let backgroundView = UIImageView()
+        let pdfView = PDFTileView()
+        /// A small finished picture of the PDF page under its tiles, so zooming never shows a blank page
+        /// while the sharp tiles are being drawn.
+        let pdfPreview = UIImageView()
+        let model: ElementModel
+        let under: ElementsLayer
+        let over: ElementsLayer
+
+        init() {
+            model = ElementModel(items: [])
+            under = ElementsLayer(model: model, overInk: false)
+            over = ElementsLayer(model: model, overInk: true)
+        }
+    }
+
     let pageId: UUID
-    let ink: InkCanvasView
-    /// The highlights, under the ink and blended so the text under them stays dark.
-    let marks = HighlightTileView()
-    let backgroundView = UIImageView()
-    let pdfView = PDFTileView()
-    /// A small finished picture of the PDF page under its tiles, so zooming never shows a blank page
-    /// while the sharp tiles are being drawn.
-    let pdfPreview = UIImageView()
+    private var parts: Parts?
+    /// Connects the parts to the notebook, right after they're made.
+    var onBuild: ((PageView) -> Void)?
+    var isBuilt: Bool { parts != nil }
+    private var inside: Parts {
+        if let parts { return parts }
+        let p = Parts()
+        parts = p
+        putTogether(p)
+        onBuild?(self)
+        return p
+    }
+    // Asking for any of these puts the page together. Check `isBuilt` first when going over every page.
+    var ink: InkCanvasView { inside.ink }
+    var marks: HighlightTileView { inside.marks }
+    var backgroundView: UIImageView { inside.backgroundView }
+    var pdfView: PDFTileView { inside.pdfView }
+    var pdfPreview: UIImageView { inside.pdfPreview }
+    var model: ElementModel { inside.model }
+    var under: ElementsLayer { inside.under }
+    var over: ElementsLayer { inside.over }
+    /// Whether this ink view is this page's (without putting the page together to find out).
+    func owns(_ canvas: InkCanvasView) -> Bool { parts?.ink === canvas }
+
     private var previewToken = 0
-    let model: ElementModel
-    let under: ElementsLayer
-    let over: ElementsLayer
     private var templateLayers: [CAShapeLayer] = []
     /// While a recording plays: soft marks behind the writing made at that moment.
     private var audioGlow: CAShapeLayer?
@@ -38,7 +74,7 @@ final class PageView: UIView {
     private(set) var hasImport: Bool
 
     var template: PageTemplate { didSet { rebuildTemplate() } }
-    var paper: PaperColor { didSet { rebuildTemplate(); ink.darkSurface = paper.isDark } }
+    var paper: PaperColor { didSet { rebuildTemplate(); parts?.ink.darkSurface = paper.isDark } }
     /// Line spacing of the template (1 = normal).
     var spacing: CGFloat = 1 { didSet { if spacing != oldValue { rebuildTemplate() } } }
     private(set) var background: UIImage? {
@@ -59,10 +95,12 @@ final class PageView: UIView {
     }
 
     private func applyDark() {
-        pdfView.dark = showsDark
-        makePDFPreview()
-        ink.darkPaper = showsDark
-        showBackground()
+        if isBuilt {
+            pdfView.dark = showsDark
+            makePDFPreview()
+            ink.darkPaper = showsDark
+            showBackground()
+        }
         rebuildTemplate()
     }
     private(set) var pdf: PDFBackground? {
@@ -125,34 +163,37 @@ final class PageView: UIView {
 
     init(pageId: UUID, template: PageTemplate, paper: PaperColor, hasImport: Bool) {
         self.pageId = pageId
-        ink = InkCanvasView(size: TemplateRenderer.pageSize)
         self.template = template
         self.paper = paper
         self.hasImport = hasImport
-        model = ElementModel(items: [])
-        under = ElementsLayer(model: model, overInk: false)
-        over = ElementsLayer(model: model, overInk: true)
         super.init(frame: .zero)
-        ink.darkSurface = paper.isDark
+        rebuildTemplate()
+    }
+
+    private func putTogether(_ p: Parts) {
+        p.ink.darkSurface = paper.isDark
+        p.ink.darkPaper = showsDark
+        p.pdfView.dark = showsDark
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.13
         layer.shadowRadius = 6
         layer.shadowOffset = CGSize(width: 0, height: 2)
 
-        backgroundView.contentMode = .scaleAspectFit
-        backgroundView.isHidden = true
-        addSubview(backgroundView)
-        pdfPreview.isHidden = true
-        pdfPreview.contentMode = .scaleToFill
-        addSubview(pdfPreview)
-        pdfView.isHidden = true
-        addSubview(pdfView)
-        addSubview(under)
-        addSubview(marks)
-        addSubview(ink)
-        addSubview(over)
-        ink.highlights = marks
-        rebuildTemplate()
+        p.backgroundView.contentMode = .scaleAspectFit
+        p.backgroundView.isHidden = true
+        addSubview(p.backgroundView)
+        p.pdfPreview.isHidden = true
+        p.pdfPreview.contentMode = .scaleToFill
+        addSubview(p.pdfPreview)
+        p.pdfView.isHidden = true
+        addSubview(p.pdfView)
+        addSubview(p.under)
+        addSubview(p.marks)
+        addSubview(p.ink)
+        addSubview(p.over)
+        p.ink.setSize(unitSize)
+        p.ink.highlights = p.marks
+        showPaperParts()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -220,7 +261,8 @@ final class PageView: UIView {
     }
 
     private func drawAudioGlow() {
-        if audioRects.isEmpty && audioGlow == nil { return }
+        // A page that isn't put together yet gets its marks when it's laid out.
+        if !isBuilt || (audioRects.isEmpty && audioGlow == nil) { return }
         let l: CAShapeLayer
         if let g = audioGlow { l = g } else {
             l = CAShapeLayer()
@@ -283,11 +325,16 @@ final class PageView: UIView {
             CATransaction.setDisableActions(true)
             for l in templateLayers { l.isHidden = plainPaper }
             CATransaction.commit()
-            let a: CGFloat = plainPaper ? 0 : 1
-            backgroundView.alpha = a
-            pdfView.alpha = a
-            pdfPreview.alpha = a
+            showPaperParts()
         }
+    }
+
+    private func showPaperParts() {
+        guard let parts else { return }
+        let a: CGFloat = plainPaper ? 0 : 1
+        parts.backgroundView.alpha = a
+        parts.pdfView.alpha = a
+        parts.pdfPreview.alpha = a
     }
 
     /// Its size changed while it was off screen; it lays itself out again when it comes near.
@@ -458,11 +505,19 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         pv.extent = notebook.extent(id)
         pv.spacing = notebook.spacing
         pv.dark = notebook.isDarkPages
-        pv.ink.setSize(pv.unitSize)
+        pv.plainPaper = layers.hideBackground
+        pv.onBuild = { [weak self] pv in self?.connect(pv) }
+        if !lazyPages { loadPage(pv) }
+        contentView.addSubview(pv)
+        return pv
+    }
+
+    /// A page was just put together: gives it the tool, the layers and everything else as they are now.
+    private func connect(_ pv: PageView) {
+        let nbId = notebook.id, id = pv.pageId
         wireInk(pv.ink)
         configureLayers(pv.under)
         configureLayers(pv.over)
-        pv.plainPaper = layers.hideBackground
         let lib = self.store
         pv.model.imageLoader = { [weak lib] name in lib?.loadImageAsset(name, notebookId: nbId) }
         pv.model.onSave = { [weak self, weak pv] items in
@@ -479,9 +534,6 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             l.erasing = editorTool == .eraser && !readOnly
         }
         pv.ink.isUserInteractionEnabled = canvasEnabled
-        if !lazyPages { loadPage(pv) }
-        contentView.addSubview(pv)
-        return pv
     }
 
     /// A page's saved content, straight from disk.
@@ -607,7 +659,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         let audio = NotebookAudio.shared
         guard audio.isRecording else { return }
         let pv: PageView?
-        if let box = zoomBox, canvas === box.ink { pv = box.page } else { pv = pageViews.first { $0.ink === canvas } }
+        if let box = zoomBox, canvas === box.ink { pv = box.page } else { pv = pageViews.first { $0.owns(canvas) } }
         guard let pv else { return }
         audio.noteStroke(notebookId: notebook.id, page: pv.pageId, rect: stroke.bounds)
     }
@@ -1118,7 +1170,8 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
 
     private var canvasEnabled = true
 
-    private var allInk: [InkCanvasView] { pageViews.map(\.ink) + (zoomBox.map { [$0.ink] } ?? []) }
+    /// Pages not put together yet aren't in these lists: they get everything as it is when they are.
+    private var allInk: [InkCanvasView] { pageViews.filter(\.isBuilt).map(\.ink) + (zoomBox.map { [$0.ink] } ?? []) }
     override var allInkViews: [InkCanvasView] { allInk }
 
     override func layersChanged() {
@@ -1189,7 +1242,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
         return (pv.under, pv.over)
     }
 
-    override var allObjectLayers: [ElementsLayer] { pageViews.flatMap { [$0.under, $0.over] } }
+    override var allObjectLayers: [ElementsLayer] { pageViews.filter(\.isBuilt).flatMap { [$0.under, $0.over] } }
 
     // MARK: Saving
 
@@ -1202,7 +1255,7 @@ final class PagesViewController: DrawingSurfaceController, UIScrollViewDelegate 
             box.wrote(drawing)
             return pv.ink
         }
-        guard let pv = pageViews.first(where: { $0.ink === canvas }) else { return canvas }
+        guard let pv = pageViews.first(where: { $0.owns(canvas) }) else { return canvas }
         if !pv.isLoaded {
             // Undo on a page that was let go: bring the rest of it back, keeping the restored ink.
             loadPage(pv)

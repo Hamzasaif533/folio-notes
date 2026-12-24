@@ -285,11 +285,10 @@ final class FolioTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
         var t = CACurrentMediaTime()
         let loose = (0..<200).map { _ in PageView(pageId: UUID(), template: .ruled, paper: .white, hasImport: false) }
-        print("TIMING make 200 bare pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        print("TIMING make 200 far pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
         t = CACurrentMediaTime()
-        let holder = UIView()
-        for p in loose { holder.addSubview(p) }
-        print("TIMING attach 200 bare pages: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
+        for p in loose { p.apply(zoom: 1) }
+        print("TIMING put 200 pages together: \(Int((CACurrentMediaTime() - t) * 1000)) ms")
         t = CACurrentMediaTime()
         let vc = PagesViewController(store: store, notebook: full, layout: .vertical)
         vc.loadViewIfNeeded()
@@ -317,9 +316,61 @@ final class FolioTests: XCTestCase {
         XCTAssertFalse(shown.isEmpty)
         XCTAssertTrue(shown.allSatisfy(\.isLoaded))
         XCTAssertTrue(shown.allSatisfy { !$0.ink.drawing.strokes.isEmpty })
+        // Only the pages that came near the screen were put together.
+        XCTAssertLessThan(vc.pageViews.filter(\.isBuilt).count, 60)
         // Pages far away have been let go, the one coming up is loaded.
         wait(upTo: 3) { vc.pageViews.filter(\.isLoaded).count >= 3 }
         XCTAssertLessThan(vc.pageViews.filter(\.isLoaded).count, 15)
+        window.isHidden = true
+    }
+
+    /// What's changed while a page is far away must be there when you get to it.
+    func testFarPagesCatchUp() {
+        let store = LibraryStore()
+        let nb = store.createNotebook(title: "Far", folderId: nil, cover: cover(), template: .ruled, paper: .white)
+        defer { store.deleteNotebook(nb.id); store.flushAll() }
+        var full = store.notebook(nb.id)!
+        full.pages = (0..<60).map { _ in UUID() }
+        store.updateNotebook(full)
+        let last = full.pages[59]
+        store.saveDrawing(InkDrawing(strokes: page(CGSize(width: 800, height: 1131))), notebookId: nb.id, pageId: last)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 1366))
+        let vc = PagesViewController(store: store, notebook: full, layout: .vertical)
+        window.rootViewController = vc
+        window.isHidden = false
+        vc.view.frame = window.bounds
+        vc.view.layoutIfNeeded()
+        let far = vc.pageViews[59]
+        XCTAssertFalse(far.isBuilt)
+        let pen = InkTool.pen(InkPen(style: .ballpoint, colorHex: "#1F3BB3", width: 3))
+        vc.setMode(tool: .pen, feel: .standard, readOnly: false)
+        vc.setTool(pen)
+        var layers = DrawingSurfaceController.LayerState()
+        layers.active = 2
+        layers.hideBackground = true
+        vc.setLayers(layers)
+        vc.applyPaper(template: .grid, paper: .dark)
+        XCTAssertFalse(far.isBuilt, "changing the paper, tool or layers shouldn't build far pages")
+        vc.scrollTo(page: 59, animated: false)
+        wait(upTo: 3) { far.isLoaded }
+        XCTAssertTrue(far.isBuilt && far.isLoaded)
+        XCTAssertEqual(far.ink.drawing.strokes.count, page(CGSize(width: 800, height: 1131)).count)
+        XCTAssertEqual(far.ink.tool, pen)
+        XCTAssertEqual(far.ink.activeLayer, 2)
+        XCTAssertTrue(far.ink.darkSurface)
+        XCTAssertTrue(far.ink.isUserInteractionEnabled)
+        XCTAssertEqual(far.pdfView.alpha, 0)
+        XCTAssertNotNil(far.ink.onCommit)
+        XCTAssertGreaterThan(far.zoom, 0)
+        // Something written there reaches the file.
+        let before = far.ink.drawing
+        var after = before
+        after.strokes.append(line(CGPoint(x: 20, y: 20), CGPoint(x: 90, y: 90)))
+        far.ink.setDrawing(after)
+        far.ink.onCommit?(far.ink, before, after)
+        vc.saveAll()
+        store.flushInk()
+        XCTAssertEqual(store.loadDrawingFromDisk(notebookId: nb.id, pageId: last).strokes.count, after.strokes.count)
         window.isHidden = true
     }
 
